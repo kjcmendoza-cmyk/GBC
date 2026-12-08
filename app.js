@@ -275,15 +275,19 @@ function initMapPicker() {
             return pLower.includes(qLower) || qLower.includes(pLower.split(',')[0]);
         });
 
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 2500);
+
         try {
             const photonUrl = `https://photon.komoot.io/api/?q=${encodeURIComponent(query + ' Davao City')}&lat=7.0731&lon=125.6128&limit=6`;
-            const res = await fetch(photonUrl);
+            const res = await fetch(photonUrl, { signal: controller.signal });
+            clearTimeout(timeoutId);
+
             if (res.ok) {
                 const data = await res.json();
                 const remoteMatches = (data.features || [])
                     .filter(f => {
                         const [lng, lat] = f.geometry.coordinates;
-                        // Keep results strictly within Davao City bounds
                         return lat >= 6.95 && lat <= 7.45 && lng >= 125.25 && lng <= 125.70;
                     })
                     .map(f => {
@@ -308,7 +312,7 @@ function initMapPicker() {
                 return combined.slice(0, 6);
             }
         } catch (_) {
-            // Fall back to local matches if offline or blocked
+            clearTimeout(timeoutId);
         }
 
         return localMatches;
