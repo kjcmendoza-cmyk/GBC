@@ -439,6 +439,9 @@ function updatePinnedLocation(lat, lng, reverseLookup = true, presetAddress = ''
         state.location = { lat, lng, address: resolvedAddress, mapUrl };
         label.innerHTML = `<strong>Pinned:</strong> ${resolvedAddress}`;
 
+        const searchInputEl = document.getElementById('map-search-input');
+        if (searchInputEl) searchInputEl.value = resolvedAddress;
+
         const custAddressEl = document.getElementById('cust-address');
         if (custAddressEl) custAddressEl.value = resolvedAddress;
 
