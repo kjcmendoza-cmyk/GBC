@@ -241,7 +241,7 @@ function initMapPicker() {
         { name: 'Communal, Buhangin District, Davao City', lat: 7.1389, lng: 125.6361 },
         { name: 'Tigatto, Buhangin District, Davao City', lat: 7.1317, lng: 125.5986 },
         { name: 'Mandug, Buhangin District, Davao City', lat: 7.1636, lng: 125.5881 },
-        { name: 'Waan (GBC HQ), Buhangin District, Davao City', lat: 7.1365, lng: 125.6050 },
+        { name: 'Waan (GBC HQ), Buhangin District, Davao City', lat: 7.1469, lng: 125.5956, isPreset: true },
         { name: 'Lanang / SM Lanang, Davao City', lat: 7.0991, lng: 125.6305 },
         { name: 'J.P. Laurel Ave, Bajada, Davao City', lat: 7.0886, lng: 125.6133 },
         { name: 'Sasa, Buhangin District, Davao City', lat: 7.1144, lng: 125.6561 },
@@ -270,18 +270,35 @@ function initMapPicker() {
 
     async function fetchDavaoPlaces(query) {
         const qLower = query.toLowerCase();
-        const localMatches = DAVAO_QUICK_PLACES.filter(p => p.name.toLowerCase().includes(qLower));
+        const localMatches = DAVAO_QUICK_PLACES.filter(p => {
+            const pLower = p.name.toLowerCase();
+            return pLower.includes(qLower) || qLower.includes(pLower.split(',')[0]);
+        });
 
         try {
-            const arcgisUrl = `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?SingleLine=${encodeURIComponent(query + ', Davao City, Philippines')}&location=125.6128,7.0731&f=json&maxLocations=5`;
-            const res = await fetch(arcgisUrl);
+            const photonUrl = `https://photon.komoot.io/api/?q=${encodeURIComponent(query + ' Davao City')}&lat=7.0731&lon=125.6128&limit=6`;
+            const res = await fetch(photonUrl);
             if (res.ok) {
                 const data = await res.json();
-                const remoteMatches = (data.candidates || []).map(c => ({
-                    lat: c.location.y,
-                    lng: c.location.x,
-                    name: c.address
-                }));
+                const remoteMatches = (data.features || [])
+                    .filter(f => {
+                        const [lng, lat] = f.geometry.coordinates;
+                        // Keep results strictly within Davao City bounds
+                        return lat >= 6.95 && lat <= 7.45 && lng >= 125.25 && lng <= 125.70;
+                    })
+                    .map(f => {
+                        const p = f.properties;
+                        const label = [p.name, p.street, p.district || p.suburb, p.city || 'Davao City']
+                            .filter(Boolean)
+                            .filter((v, i, arr) => arr.indexOf(v) === i)
+                            .join(', ');
+                        return {
+                            lat: f.geometry.coordinates[1],
+                            lng: f.geometry.coordinates[0],
+                            name: label
+                        };
+                    });
+
                 const combined = [...localMatches];
                 for (const r of remoteMatches) {
                     if (!combined.some(m => m.name.toLowerCase() === r.name.toLowerCase())) {
@@ -302,7 +319,8 @@ function initMapPicker() {
         resultsList.style.display = 'none';
         map.setView([place.lat, place.lng], 16);
         marker.setLatLng([place.lat, place.lng]);
-        updatePinnedLocation(place.lat, place.lng, true, place.name);
+        const shouldReverse = !DAVAO_QUICK_PLACES.some(p => p.name === place.name);
+        updatePinnedLocation(place.lat, place.lng, shouldReverse, place.name);
     }
 
     async function runPlaceSearch() {
@@ -464,7 +482,7 @@ function panMapToBarangay(brgyName) {
 
     const lower = brgyName.toLowerCase();
     const coords = {
-        waan: [7.1365, 125.6050],
+        waan: [7.1469, 125.5956],
         poblacion: [7.0644, 125.6078],
         agdao: [7.0864, 125.6267],
         buhangin: [7.1156, 125.6164],
