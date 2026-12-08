@@ -274,40 +274,59 @@ function initMapPicker() {
     }
 
     async function fetchRemoteDavaoPlaces(query) {
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 1500);
         const queryWords = query.toLowerCase().split(/\s+/).filter(w => w.length >= 2);
+        const matchesQuery = (name) => {
+            const lower = name.toLowerCase();
+            return lower !== 'davao city' && queryWords.some(w => lower.includes(w));
+        };
 
+        // 1. Try Photon (OpenStreetMap)
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 4500);
         try {
             const photonUrl = `https://photon.komoot.io/api/?q=${encodeURIComponent(query + ' Davao City')}&lat=7.0731&lon=125.6128&limit=8`;
             const res = await fetch(photonUrl, { signal: controller.signal });
             clearTimeout(timeoutId);
-            if (!res.ok) return [];
-
-            const data = await res.json();
-            return (data.features || [])
-                .filter(f => {
-                    const [lng, lat] = f.geometry.coordinates;
-                    return lat >= 6.95 && lat <= 7.45 && lng >= 125.25 && lng <= 125.70;
-                })
-                .map(f => {
-                    const p = f.properties;
-                    const label = [p.name, p.street, p.district || p.suburb, p.city || 'Davao City']
-                        .filter(Boolean)
-                        .filter((v, i, arr) => arr.indexOf(v) === i)
-                        .join(', ');
-                    return {
-                        lat: f.geometry.coordinates[1],
-                        lng: f.geometry.coordinates[0],
-                        name: label
-                    };
-                })
-                .filter(item => {
-                    const lower = item.name.toLowerCase();
-                    return lower !== 'davao city' && queryWords.some(w => lower.includes(w));
-                });
+            if (res.ok) {
+                const data = await res.json();
+                const results = (data.features || [])
+                    .filter(f => {
+                        const [lng, lat] = f.geometry.coordinates;
+                        return lat >= 6.95 && lat <= 7.45 && lng >= 125.25 && lng <= 125.70;
+                    })
+                    .map(f => {
+                        const p = f.properties;
+                        const label = [p.name, p.street, p.district || p.suburb, p.city || 'Davao City']
+                            .filter(Boolean)
+                            .filter((v, i, arr) => arr.indexOf(v) === i)
+                            .join(', ');
+                        return {
+                            lat: f.geometry.coordinates[1],
+                            lng: f.geometry.coordinates[0],
+                            name: label
+                        };
+                    })
+                    .filter(item => matchesQuery(item.name));
+                if (results.length > 0) return results;
+            }
         } catch (_) {
             clearTimeout(timeoutId);
+        }
+
+        // 2. Fallback to Nominatim if Photon is slow or returns no street match
+        try {
+            const nomUrl = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query + ', Davao City')}&viewbox=125.25,7.45,125.70,6.95&bounded=1&limit=6`;
+            const res = await fetch(nomUrl);
+            if (!res.ok) return [];
+            const data = await res.json();
+            return data
+                .map(item => ({
+                    lat: parseFloat(item.lat),
+                    lng: parseFloat(item.lon),
+                    name: item.display_name.split(',').slice(0, 4).join(',').trim()
+                }))
+                .filter(item => matchesQuery(item.name));
+        } catch (_) {
             return [];
         }
     }
