@@ -2,7 +2,7 @@ import { getAppData } from './davao-data.js';
 import { DbService } from './firebase-config.js';
 
 // Optional: Put your Facebook Page username here (e.g., 'gbcdavao') so Messenger opens your page directly
-const MESSENGER_USERNAME = 'gbcdavao';
+const MESSENGER_USERNAME = '100085307468701';
 
 let appData;
 let blockedDates = [];
