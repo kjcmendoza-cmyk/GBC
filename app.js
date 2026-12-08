@@ -1132,13 +1132,40 @@ async function handleCheckoutSubmit(e) {
             downloadQuoteImage(ticketId, summaryText);
         };
 
-        // Upgrade #3: Save GCash / Bank Payment Reference
+        // Upgrade #3: Save GCash / Bank Payment Reference & attach to ticket summary
         const refInput = document.getElementById('payment-ref-input');
         const refStatus = document.getElementById('payment-ref-status');
         const saveRefBtn = document.getElementById('btn-save-ref');
+
+        const syncShareActions = (updatedSummary) => {
+            const nextEncoded = encodeURIComponent(updatedSummary);
+            document.getElementById('btn-download-quote').onclick = () => {
+                downloadQuoteImage(ticketId, updatedSummary);
+            };
+            document.getElementById('btn-whatsapp').onclick = () => {
+                window.open(`https://wa.me/639174347647?text=${nextEncoded}`, '_blank');
+            };
+            document.getElementById('btn-messenger').onclick = () => {
+                const messengerUrl = MESSENGER_USERNAME
+                    ? `https://m.me/${MESSENGER_USERNAME}`
+                    : `https://m.me/`;
+                navigator.clipboard.writeText(updatedSummary).then(() => {
+                    alert("Order details copied to clipboard! Paste them in the chat.");
+                    window.open(messengerUrl, '_blank');
+                }).catch(() => {
+                    window.open(messengerUrl, '_blank');
+                });
+            };
+        };
+
+        syncShareActions(summaryText);
+
         if (refInput && refStatus && saveRefBtn) {
             refInput.value = '';
             refStatus.innerText = '';
+            saveRefBtn.disabled = false;
+            saveRefBtn.innerText = 'Save Ref';
+
             saveRefBtn.onclick = async () => {
                 const refCode = refInput.value.trim();
                 if (!refCode) {
@@ -1150,8 +1177,19 @@ async function handleCheckoutSubmit(e) {
                 saveRefBtn.innerText = 'Saving...';
                 try {
                     await DbService.savePaymentReference(ticketId, refCode);
+
+                    const refLine = `Payment Ref: ${refCode}`;
+                    if (/^Payment Ref:.*$/m.test(summaryText)) {
+                        summaryText = summaryText.replace(/^Payment Ref:.*$/m, refLine);
+                    } else {
+                        summaryText += `\n${refLine}`;
+                    }
+
+                    document.getElementById('receipt-summary').innerText = summaryText;
+                    syncShareActions(summaryText);
+
                     refStatus.style.color = '#047857';
-                    refStatus.innerText = `✓ Reference ${refCode} attached to ${ticketId}.`;
+                    refStatus.innerText = `✓ Reference ${refCode} added to ticket ${ticketId}.`;
                 } catch (err) {
                     refStatus.style.color = '#B91C1C';
                     refStatus.innerText = `Could not save reference: ${err.message}`;
@@ -1162,21 +1200,6 @@ async function handleCheckoutSubmit(e) {
             };
         }
 
-        const encodedText = encodeURIComponent(summaryText);
-        document.getElementById('btn-whatsapp').onclick = () => {
-            window.open(`https://wa.me/639174347647?text=${encodedText}`, '_blank');
-        };
-        document.getElementById('btn-messenger').onclick = () => {
-            const messengerUrl = MESSENGER_USERNAME
-                ? `https://m.me/${MESSENGER_USERNAME}`
-                : `https://m.me/`;
-            navigator.clipboard.writeText(summaryText).then(() => {
-                alert("Order details copied to clipboard! Paste them in the chat.");
-                window.open(messengerUrl, '_blank');
-            }).catch(() => {
-                window.open(messengerUrl, '_blank');
-            });
-        };
     } catch (err) {
         console.error("Checkout error:", err);
         alert("Unable to submit booking: " + err.message);

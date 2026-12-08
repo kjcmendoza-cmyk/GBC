@@ -149,6 +149,7 @@ async function showDashboard() {
 
     document.getElementById('status-filter').addEventListener('change', renderOrders);
     document.getElementById('date-filter').addEventListener('change', renderOrders);
+    document.getElementById('ref-filter')?.addEventListener('change', renderOrders);
 
     let searchTimer;
     document.getElementById('order-search').addEventListener('input', () => {
@@ -604,12 +605,25 @@ window.editOrderQuote = function(id, currentQty, currentTotal) {
 
     document.getElementById('edit-quote-modal').style.display = 'flex';
 };
+async function attachPaymentRefs(orders) {
+    if (!Array.isArray(orders) || !orders.length) return orders;
+    const keys = orders.flatMap(o => [o.ticketId, o.id].filter(Boolean));
+    const statusMap = await DbService.getTicketStatuses(keys);
 
+    return orders.map(o => {
+        const matched = statusMap[o.ticketId] || statusMap[o.id] || null;
+        return {
+            ...o,
+            paymentRef: matched?.paymentRef || o.paymentRef || ''
+        };
+    });
+}
 async function refreshOrders(shouldSyncAvailability = false) {
     const container = document.getElementById('orders-list');
 
     if (DEMO_MODE) {
-        cachedOrders = await DbService.getOrders('All');
+        const rawOrders = await DbService.getOrders('All');
+        cachedOrders = await attachPaymentRefs(rawOrders);
         if (shouldSyncAvailability) await syncFleetAvailability();
         renderOrders();
         return;
@@ -636,7 +650,7 @@ async function refreshOrders(shouldSyncAvailability = false) {
                 }
 
                 seenPendingOrderIds = currentPendingIds;
-                cachedOrders = orders;
+                cachedOrders = await attachPaymentRefs(orders);
                 renderOrders();
                 renderFleetUtilizationStrip();
             },
@@ -654,8 +668,12 @@ function renderOrders() {
     const dateFilter = document.getElementById('date-filter')?.value || 'all';
     const search = (document.getElementById('order-search')?.value || '').trim().toLowerCase();
     const container = document.getElementById('orders-list');
+    const refFilter = document.getElementById('ref-filter')?.value || 'all';
 
     let orders = [...cachedOrders];
+
+    if (refFilter === 'has-ref') orders = orders.filter(o => Boolean(o.paymentRef));
+    else if (refFilter === 'no-ref') orders = orders.filter(o => !o.paymentRef);
 
     if (filter !== 'All') {
         orders = orders.filter(o => o.status === filter);
@@ -673,7 +691,8 @@ function renderOrders() {
             (o.ticketId || '').toLowerCase().includes(search) ||
             (o.customer?.name || '').toLowerCase().includes(search) ||
             (o.details?.brgy || '').toLowerCase().includes(search) ||
-            (o.customer?.phone || '').includes(search)
+            (o.customer?.phone || '').includes(search) ||
+            (o.paymentRef || '').toLowerCase().includes(search)
         );
     }
 
@@ -726,6 +745,7 @@ const driverHtml = o.status === 'confirmed' ? `
                 <p><strong>Address:</strong> ${escapeHtml(o.customer?.address)}</p>
                 ${o.customer?.notes ? `<p><strong>Notes:</strong> ${escapeHtml(o.customer.notes)}</p>` : ''}
                 ${o.location?.mapUrl ? `<p style="margin-top:6px;"><a href="${escapeHtml(o.location.mapUrl)}" target="_blank" rel="noopener" style="color:#059669; font-weight:700; text-decoration:none;">📍 View Pinned Location on Map →</a></p>` : ''}
+                <p><strong>Payment Ref:</strong> ${o.paymentRef ? `<span style="color:#047857; font-weight:700;">${escapeHtml(o.paymentRef)}</span>` : `<span style="color:var(--text-muted);">None saved yet</span>`}</p>
                 <hr style="margin:10px 0; border:0; border-top:1px solid #E2E8F0;">
                 <p><strong>Details:</strong></p>
                 <ul style="margin-left: 20px; font-size: 0.88rem;">

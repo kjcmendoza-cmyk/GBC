@@ -79,6 +79,51 @@ const cleanTicketId = String(ticketId || '').trim();
             { merge: true }
         );
     },
+    async getTicketStatuses(ticketIds = []) {
+        if (DEMO_MODE) {
+            const orders = JSON.parse(localStorage.getItem('gbc_orders') || '[]');
+            const map = {};
+            orders.forEach(o => {
+                const key = o.ticketId || o.id;
+                if (key && o.paymentRef) {
+                    map[key] = {
+                        ticketId: key,
+                        paymentRef: o.paymentRef,
+                        paymentRefUpdatedAt: o.paymentRefUpdatedAt || null
+                    };
+                }
+            });
+            return map;
+        }
+
+        const uniqueIds = [...new Set(
+            (ticketIds || [])
+                .map(id => String(id || '').trim())
+                .filter(Boolean)
+        )];
+
+        if (!uniqueIds.length) return {};
+
+        const snaps = await Promise.all(
+            uniqueIds.map(async (id) => {
+                try {
+                    const snap = await getDoc(doc(db, "ticket_status", id));
+                    return snap.exists() ? [id, snap.data()] : null;
+                } catch (_) {
+                    return null;
+                }
+            })
+        );
+
+        const statusMap = {};
+        for (const entry of snaps) {
+            if (entry) {
+                const [id, data] = entry;
+                statusMap[id] = data;
+            }
+        }
+        return statusMap;
+    },
     async saveOrder(orderData) {
         if (DEMO_MODE) {
             const orders = JSON.parse(localStorage.getItem('gbc_orders') || '[]');
