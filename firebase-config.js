@@ -10,7 +10,11 @@ import {
     deleteDoc,
     doc,
     query,
-    orderBy
+    orderBy,
+    runTransaction,
+    increment,
+    onSnapshot,
+    limit
 } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
 import {
     getAuth,
@@ -65,27 +69,100 @@ export const DbService = {
         });
         return docRef.id;
     },
-async updateOrderDetails(id, newQty, newTotal, newMaterial = null) {
-    if (DEMO_MODE) {
-        const orders = JSON.parse(localStorage.getItem('gbc_orders') || '[]');
-        const idx = orders.findIndex(o => o.id === id);
-        if (idx > -1 && orders[idx].details) {
-            orders[idx].details.qty = newQty;
-            orders[idx].details.total = newTotal;
-            if (newMaterial !== null) orders[idx].details.material = newMaterial;
+async reserveAndSaveOrder(orderData, slotRequests, fleetLimits) {
+        if (DEMO_MODE) {
+            const avail = JSON.parse(localStorage.getItem('gbc_availability') || '{}');
+            for (const req of slotRequests) {
+                const day = avail[req.date] || { trucks: 0, backhoes: 0 };
+                const max = req.resource === 'backhoe' ? fleetLimits.backhoes : fleetLimits.trucks;
+                const used = req.resource === 'backhoe' ? (day.backhoes || 0) : (day.trucks || 0);
+                const fullBlock = req.resource === 'backhoe' ? day.fullBlockBackhoe : day.fullBlockTruck;
+                if (fullBlock || used + req.count > max) {
+                    throw new Error(`SLOT_UNAVAILABLE:${req.resource}:${req.date}`);
+                }
+            }
+            for (const req of slotRequests) {
+                if (!avail[req.date]) avail[req.date] = { trucks: 0, backhoes: 0 };
+                const key = req.resource === 'backhoe' ? 'backhoes' : 'trucks';
+                avail[req.date][key] = (avail[req.date][key] || 0) + req.count;
+            }
+            localStorage.setItem('gbc_availability', JSON.stringify(avail));
+            return await this.saveOrder(orderData);
         }
-        localStorage.setItem('gbc_orders', JSON.stringify(orders));
-        return;
-    }
-    const updates = {
-        "details.qty": newQty,
-        "details.total": newTotal
-    };
-    if (newMaterial !== null) {
-        updates["details.material"] = newMaterial;
-    }
-    await updateDoc(doc(db, "bookings", id), updates);
-},
+
+        const availRef = doc(db, "settings", "availability");
+        const newBookingRef = doc(collection(db, "bookings"));
+
+        await runTransaction(db, async (tx) => {
+            const snap = await tx.get(availRef);
+            const currentAvail = snap.exists() ? snap.data() : {};
+
+            for (const req of slotRequests) {
+                const day = currentAvail[req.date] || {};
+                const max = req.resource === 'backhoe' ? fleetLimits.backhoes : fleetLimits.trucks;
+                const used = req.resource === 'backhoe' ? (day.backhoes || 0) : (day.trucks || 0);
+                const fullBlock = req.resource === 'backhoe' ? day.fullBlockBackhoe : day.fullBlockTruck;
+
+                if (fullBlock || used + req.count > max) {
+                    throw new Error(`SLOT_UNAVAILABLE:${req.resource}:${req.date}`);
+                }
+            }
+
+            const nestedUpdates = {};
+            for (const req of slotRequests) {
+                if (!nestedUpdates[req.date]) nestedUpdates[req.date] = {};
+                const field = req.resource === 'backhoe' ? 'backhoes' : 'trucks';
+                nestedUpdates[req.date][field] = increment(req.count);
+            }
+
+            tx.set(availRef, nestedUpdates, { merge: true });
+            tx.set(newBookingRef, {
+                ...orderData,
+                createdAt: new Date()
+            });
+        });
+
+        return newBookingRef.id;
+    },
+async updateOrderDetails(id, newQty, newTotal, newMaterial = null, newDate = null) {
+        if (DEMO_MODE) {
+            const orders = JSON.parse(localStorage.getItem('gbc_orders') || '[]');
+            const idx = orders.findIndex(o => o.id === id);
+            if (idx > -1 && orders[idx].details) {
+                orders[idx].details.qty = newQty;
+                orders[idx].details.total = newTotal;
+                if (newMaterial !== null) orders[idx].details.material = newMaterial;
+                if (newDate) orders[idx].details.date = newDate;
+            }
+            localStorage.setItem('gbc_orders', JSON.stringify(orders));
+            return;
+        }
+        const updates = {
+            "details.qty": newQty,
+            "details.total": newTotal
+        };
+        if (newMaterial !== null) updates["details.material"] = newMaterial;
+        if (newDate) updates["details.date"] = newDate;
+        await updateDoc(doc(db, "bookings", id), updates);
+    },
+
+    subscribeOrders(callback, onError, maxResults = 100) {
+        if (DEMO_MODE) {
+            callback(JSON.parse(localStorage.getItem('gbc_orders') || '[]'));
+            return () => {};
+        }
+        const q = query(collection(db, "bookings"), orderBy("createdAt", "desc"), limit(maxResults));
+        return onSnapshot(
+            q,
+            (snapshot) => {
+                const orders = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+                callback(orders);
+            },
+            (err) => {
+                if (onError) onError(err);
+            }
+        );
+    },
 
     async getAvailability() {
         if (DEMO_MODE) {

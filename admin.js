@@ -4,6 +4,7 @@ import { getAppData } from './davao-data.js';
 let appData;
 let dashboardInitialized = false;
 let cachedOrders = [];
+let unsubscribeOrders = null;
 
 const DETAIL_LABELS = {
     material: 'Material',
@@ -69,6 +70,7 @@ document.addEventListener("DOMContentLoaded", () => {
     });
 
     document.getElementById('btn-logout').addEventListener('click', async () => {
+        if (unsubscribeOrders) unsubscribeOrders();
         await AuthService.logout();
         localStorage.removeItem('gbc_admin_auth');
         location.reload();
@@ -143,6 +145,7 @@ async function showDashboard() {
             const order = cachedOrders.find(o => o.id === id);
             const newQty = Math.max(1, parseInt(document.getElementById('edit-order-qty').value, 10) || 1);
             const newTotal = document.getElementById('edit-order-total').value.trim();
+            const newDate = document.getElementById('edit-order-date').value || null;
 
             let updatedMaterial = null;
             if (order?.type === 'supply') {
@@ -150,9 +153,9 @@ async function showDashboard() {
                 updatedMaterial = matVal || order.details?.material || null;
             }
 
-            await DbService.updateOrderDetails(id, newQty, newTotal, updatedMaterial);
+            await DbService.updateOrderDetails(id, newQty, newTotal, updatedMaterial, newDate);
             closeModal('edit-quote-modal');
-            await refreshOrders(false);
+            await refreshOrders(true);
         } catch (err) {
             alert("Failed to update order: " + err.message);
         } finally {
@@ -300,6 +303,7 @@ window.editOrderQuote = function(id, currentQty, currentTotal) {
     document.getElementById('edit-order-id').value = id;
     document.getElementById('edit-order-qty').value = currentQty || 1;
     document.getElementById('edit-order-total').value = currentTotal || '₱0';
+    document.getElementById('edit-order-date').value = order?.details?.date || '';
 
     const matGroup = document.getElementById('edit-material-group');
     const matInput = document.getElementById('edit-order-material');
@@ -316,16 +320,28 @@ window.editOrderQuote = function(id, currentQty, currentTotal) {
 
 async function refreshOrders(shouldSyncAvailability = false) {
     const container = document.getElementById('orders-list');
-    container.innerHTML = `<p class="sub-text" style="text-align:center; padding: 1rem 0;">Loading orders...</p>`;
 
-    try {
+    if (DEMO_MODE) {
         cachedOrders = await DbService.getOrders('All');
-        if (shouldSyncAvailability) {
-            await syncFleetAvailability();
-        }
+        if (shouldSyncAvailability) await syncFleetAvailability();
         renderOrders();
-    } catch (err) {
-        container.innerHTML = `<p style="color:#B91C1C; text-align:center;">Failed to load orders: ${escapeHtml(err.message)}</p>`;
+        return;
+    }
+
+    if (!unsubscribeOrders) {
+        container.innerHTML = `<p class="sub-text" style="text-align:center; padding: 1rem 0;">Connecting to live dispatch feed...</p>`;
+        unsubscribeOrders = DbService.subscribeOrders(
+            async (orders) => {
+                cachedOrders = orders;
+                renderOrders();
+                await syncFleetAvailability();
+            },
+            (err) => {
+                container.innerHTML = `<p style="color:#B91C1C; text-align:center;">Failed to load orders: ${escapeHtml(err.message)}</p>`;
+            }
+        );
+    } else if (shouldSyncAvailability) {
+        await syncFleetAvailability();
     }
 }
 
@@ -446,3 +462,10 @@ function populateSettings() {
         </div>
     `).join('');
 }
+document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+        document.querySelectorAll('.modal').forEach(m => {
+            m.style.display = 'none';
+        });
+    }
+});

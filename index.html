@@ -178,7 +178,7 @@
 
             <div class="price-summary">
                 <div class="summary-row"><span>Material Cost</span> <span id="supply-mat-cost">₱0.00</span></div>
-                <div class="summary-row"><span>Barangay Delivery Fee</span> <span id="supply-del-fee">₱0.00</span></div>
+                <div class="summary-row"><span>Barangay Delivery Fee <small class="muted-note">(per load)</small></span> <span id="supply-del-fee">₱0.00</span></div>
                 <div class="summary-total"><span>Total Estimate</span> <span id="supply-total">₱0.00</span></div>
             </div>
             
@@ -252,7 +252,7 @@
             <div class="price-summary">
                 <div class="summary-row"><span>Hauling Fee</span> <span id="hauling-fee">₱0.00</span></div>
                 <div class="summary-row" id="hauling-backhoe-row" style="display:none;"><span>Backhoe Loading Add-on</span> <span id="hauling-backhoe-fee">₱0.00</span></div>
-                <div class="summary-row"><span>Location Surcharge</span> <span id="hauling-loc-fee">₱0.00</span></div>
+                <div class="summary-row"><span>Location Surcharge <small class="muted-note">(per load)</small></span> <span id="hauling-loc-fee">₱0.00</span></div>
                 <div class="summary-total"><span>Total Estimate</span> <span id="hauling-total">₱0.00</span></div>
             </div>
 
@@ -358,9 +358,9 @@
                     <input type="text" id="cust-name" placeholder="Juan Dela Cruz" required>
                 </div>
                 <div class="form-group">
-                    <label>Mobile Number</label>
-                    <input type="tel" id="cust-phone" required pattern="[0-9]{11}" placeholder="09xxxxxxxxx">
-                </div>
+    <label for="cust-phone">Mobile Number</label>
+    <input type="tel" id="cust-phone" required inputmode="tel" autocomplete="tel" placeholder="0917 123 4567 or +63917...">
+</div>
                 <div class="form-group">
                     <label>Exact Street / Purok / Landmark</label>
                     <textarea id="cust-address" required rows="2" placeholder="e.g., Phase 2 Block 4, near Barangay Hall"></textarea>

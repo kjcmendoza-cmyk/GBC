@@ -369,7 +369,19 @@ function autoMatchBarangayFee(addressText, lat, lng) {
 }
 
 function panMapToBarangay(brgyName) {
-    if (!map || !marker || state.location.address) return;
+    if (!map || !marker) return;
+
+    // Reset any previous pin so stale coordinates/URLs aren't sent with the new barangay
+    if (state.location.address || state.location.mapUrl) {
+        state.location = { lat: 7.0731, lng: 125.6128, address: '', mapUrl: '' };
+        const label = document.getElementById('map-pinned-label');
+        if (label) {
+            label.innerText = "Barangay changed — tap the map or drag the pin to mark your exact drop-off/site spot.";
+        }
+        const searchInput = document.getElementById('map-search-input');
+        if (searchInput) searchInput.value = '';
+    }
+
     const lower = brgyName.toLowerCase();
     const coords = {
         waan: [7.1365, 125.6050],
@@ -937,33 +949,44 @@ async function handleCheckoutSubmit(e) {
         if (cust.notes) summaryText += `\n\nNotes: ${cust.notes}`;
         if (state.location.mapUrl) summaryText += `\n📍 Map Pin: ${state.location.mapUrl}`;
 
-        await DbService.saveOrder(orderData);
-
-        // Hold fleet slot immediately for pending booking
-        try {
-            const start = orderData.details.date;
-            const reserveSlot = (d, resource) => {
-                if (!availability[d]) {
-                    availability[d] = { trucks: 0, backhoes: 0, fullBlockTruck: false, fullBlockBackhoe: false, notes: {} };
-                }
-                availability[d][resource] = (availability[d][resource] || 0) + 1;
-            };
-
-            if (state.checkoutTab === 'supply') {
-                reserveSlot(start, 'trucks');
-            } else if (state.checkoutTab === 'hauling') {
-                reserveSlot(start, 'trucks');
-                if (orderData.details.hasBackhoe) reserveSlot(start, 'backhoes');
-            } else if (state.checkoutTab === 'rental') {
-                const days = Math.max(1, parseInt(orderData.details.days || 1, 10));
-                for (let i = 0; i < days; i++) {
-                    reserveSlot(addDaysToDateStr(start, i), 'backhoes');
-                }
-                if (orderData.details.hasHaul) reserveSlot(start, 'trucks');
+        // Build slot requests for this booking
+        const slotRequests = [];
+        const start = orderData.details.date;
+        if (state.checkoutTab === 'supply') {
+            slotRequests.push({ date: start, resource: 'truck', count: 1 });
+        } else if (state.checkoutTab === 'hauling') {
+            slotRequests.push({ date: start, resource: 'truck', count: 1 });
+            if (orderData.details.hasBackhoe) {
+                slotRequests.push({ date: start, resource: 'backhoe', count: 1 });
             }
-            await DbService.saveAvailability(availability);
-        } catch (syncErr) {
-            console.warn("Availability hold skipped:", syncErr);
+        } else if (state.checkoutTab === 'rental') {
+            const days = Math.max(1, parseInt(orderData.details.days || 1, 10));
+            for (let i = 0; i < days; i++) {
+                slotRequests.push({ date: addDaysToDateStr(start, i), resource: 'backhoe', count: 1 });
+            }
+            if (orderData.details.hasHaul) {
+                slotRequests.push({ date: start, resource: 'truck', count: 1 });
+            }
+        }
+
+        const fleetLimits = {
+            trucks: appData.fleet?.trucks || 4,
+            backhoes: appData.fleet?.backhoes || 2
+        };
+
+        try {
+            await DbService.reserveAndSaveOrder(orderData, slotRequests, fleetLimits);
+        } catch (txErr) {
+            if (txErr.message?.startsWith('SLOT_UNAVAILABLE:')) {
+                const [, res, conflictDate] = txErr.message.split(':');
+                const resName = res === 'backhoe' ? 'PC30 Backhoe' : 'Dump Truck';
+                await refreshLiveAvailability();
+                validateTabDate(state.checkoutTab);
+                closeModal('checkout-modal');
+                alert(`Sorry, the ${resName} was just booked for ${conflictDate}. Please choose another date.`);
+                return;
+            }
+            throw txErr;
         }
 
         closeModal('checkout-modal');
@@ -994,3 +1017,10 @@ async function handleCheckoutSubmit(e) {
         btn.innerText = "Generate Order Ticket";
     }
 }
+document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+        document.querySelectorAll('.modal').forEach(m => {
+            m.style.display = 'none';
+        });
+    }
+});
