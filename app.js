@@ -302,7 +302,7 @@ function initMapPicker() {
         resultsList.style.display = 'none';
         map.setView([place.lat, place.lng], 16);
         marker.setLatLng([place.lat, place.lng]);
-        updatePinnedLocation(place.lat, place.lng, false, place.name);
+        updatePinnedLocation(place.lat, place.lng, true, place.name);
     }
 
     async function runPlaceSearch() {
@@ -347,8 +347,7 @@ function initMapPicker() {
         if (e.key === 'Enter') {
             e.preventDefault();
             clearTimeout(debounceTimer);
-            const places = await runPlaceSearch();
-            if (places.length > 0) selectSearchPlace(places[0]);
+            await runPlaceSearch();
         }
     });
 
@@ -360,9 +359,10 @@ function initMapPicker() {
 }
 
 let reverseGeocodeTimer;
-
 function updatePinnedLocation(lat, lng, reverseLookup = true, presetAddress = '') {
     const label = document.getElementById('map-pinned-label');
+    const resultsList = document.getElementById('map-search-results');
+    if (resultsList) resultsList.style.display = 'none';
     const mapUrl = `https://www.google.com/maps?q=${lat.toFixed(6)},${lng.toFixed(6)}`;
     clearTimeout(reverseGeocodeTimer);
 
@@ -381,10 +381,10 @@ function updatePinnedLocation(lat, lng, reverseLookup = true, presetAddress = ''
         try {
             const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}`);
             const data = await res.json();
-            resolvedAddress = data.display_name || `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
-        } catch {
-            resolvedAddress = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
-        }
+    resolvedAddress = data.display_name || presetAddress || `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+} catch {
+    resolvedAddress = presetAddress || `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+}
 
         state.location = { lat, lng, address: resolvedAddress, mapUrl };
         label.innerHTML = `<strong>Pinned:</strong> ${resolvedAddress}`;
