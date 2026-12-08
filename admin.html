@@ -60,9 +60,12 @@
                     </select>
                     <input type="text" id="order-search" placeholder="Search ticket, name, brgy..." style="flex: 2; min-width: 170px;">
                     <button type="button" class="btn btn-secondary" onclick="document.getElementById('block-date-modal').style.display='flex'">+ Block Date</button>
-                </div>
+<button type="button" id="btn-toggle-alerts" class="btn btn-secondary">🔔 Alerts: Off</button>
+</div>
 
                 <!-- Active Blocked Dates Strip -->
+                <div id="revenue-load-summary" style="margin-bottom: 1rem;"></div>
+                <div id="fleet-utilization-strip" style="margin-bottom: 1rem;"></div>
                 <div id="blocked-dates-list" style="margin-bottom: 1rem;"></div>
                 
                 <div id="orders-list" class="orders-grid">

@@ -10,6 +10,7 @@ import {
     deleteDoc,
     doc,
     query,
+    where,
     orderBy,
     runTransaction,
     increment,
@@ -52,6 +53,32 @@ if (!DEMO_MODE) {
 }
 
 export const DbService = {
+    async savePaymentReference(ticketId, refCode) {
+        if (DEMO_MODE) {
+            const orders = JSON.parse(localStorage.getItem('gbc_orders') || '[]');
+            const idx = orders.findIndex(o => o.ticketId === ticketId || o.id === ticketId);
+            if (idx > -1) {
+                orders[idx].paymentRef = refCode;
+                orders[idx].paymentRefUpdatedAt = new Date().toISOString();
+                localStorage.setItem('gbc_orders', JSON.stringify(orders));
+            }
+            return;
+        }
+const cleanTicketId = String(ticketId || '').trim();
+        if (!cleanTicketId) {
+            throw new Error('Missing ticket ID.');
+        }
+
+        await setDoc(
+            doc(db, "ticket_status", cleanTicketId),
+            {
+                ticketId: cleanTicketId,
+                paymentRef: refCode,
+                paymentRefUpdatedAt: new Date()
+            },
+            { merge: true }
+        );
+    },
     async saveOrder(orderData) {
         if (DEMO_MODE) {
             const orders = JSON.parse(localStorage.getItem('gbc_orders') || '[]');
@@ -208,7 +235,16 @@ async updateOrderDetails(id, newQty, newTotal, newMaterial = null, newDate = nul
         }
         await updateDoc(doc(db, "bookings", id), { status: newStatus });
     },
-
+async assignOrderDriver(id, driverInfo) {
+        if (DEMO_MODE) {
+            const orders = JSON.parse(localStorage.getItem('gbc_orders') || '[]');
+            const idx = orders.findIndex(o => o.id === id);
+            if (idx > -1) orders[idx].driver = driverInfo;
+            localStorage.setItem('gbc_orders', JSON.stringify(orders));
+            return;
+        }
+        await updateDoc(doc(db, "bookings", id), { driver: driverInfo });
+    },
     async getSettings() {
         if (DEMO_MODE) {
             const data = localStorage.getItem('gbc_settings');
@@ -226,13 +262,21 @@ async updateOrderDetails(id, newQty, newTotal, newMaterial = null, newDate = nul
         await setDoc(doc(db, "settings", "global"), settings);
     },
 
-    async uploadHaulingPhoto(blob) {
-        return await new Promise((resolve, reject) => {
-            const reader = new FileReader();
-            reader.onloadend = () => resolve(reader.result);
-            reader.onerror = () => reject(new Error('Failed to encode photo'));
-            reader.readAsDataURL(blob);
-        });
+    async uploadHaulingPhoto(blob, ticketId = 'temp', index = 1) {
+        if (DEMO_MODE || !storage) {
+            return await new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onloadend = () => resolve(reader.result);
+                reader.onerror = () => reject(new Error('Failed to encode photo'));
+                reader.readAsDataURL(blob);
+            });
+        }
+
+        const safeTicket = String(ticketId || 'temp').replace(/[^a-zA-Z0-9_-]/g, '');
+        const safeIndex = Math.max(1, parseInt(index, 10) || 1);
+        const photoRef = ref(storage, `hauling_photos/${safeTicket}/photo_${safeIndex}.jpg`);
+        await uploadBytes(photoRef, blob, { contentType: blob.type || 'image/jpeg' });
+        return await getDownloadURL(photoRef);
     },
 
     async getBlockedDates() {

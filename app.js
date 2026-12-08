@@ -1127,6 +1127,41 @@ async function handleCheckoutSubmit(e) {
         document.getElementById('receipt-summary').innerText = summaryText;
         document.getElementById('receipt-modal').style.display = 'flex';
 
+        // Upgrade #2: Download Official Quote as PNG
+        document.getElementById('btn-download-quote').onclick = () => {
+            downloadQuoteImage(ticketId, summaryText);
+        };
+
+        // Upgrade #3: Save GCash / Bank Payment Reference
+        const refInput = document.getElementById('payment-ref-input');
+        const refStatus = document.getElementById('payment-ref-status');
+        const saveRefBtn = document.getElementById('btn-save-ref');
+        if (refInput && refStatus && saveRefBtn) {
+            refInput.value = '';
+            refStatus.innerText = '';
+            saveRefBtn.onclick = async () => {
+                const refCode = refInput.value.trim();
+                if (!refCode) {
+                    refStatus.style.color = '#B91C1C';
+                    refStatus.innerText = 'Please enter a reference number first.';
+                    return;
+                }
+                saveRefBtn.disabled = true;
+                saveRefBtn.innerText = 'Saving...';
+                try {
+                    await DbService.savePaymentReference(ticketId, refCode);
+                    refStatus.style.color = '#047857';
+                    refStatus.innerText = `✓ Reference ${refCode} attached to ${ticketId}.`;
+                } catch (err) {
+                    refStatus.style.color = '#B91C1C';
+                    refStatus.innerText = `Could not save reference: ${err.message}`;
+                } finally {
+                    saveRefBtn.disabled = false;
+                    saveRefBtn.innerText = 'Save Ref';
+                }
+            };
+        }
+
         const encodedText = encodeURIComponent(summaryText);
         document.getElementById('btn-whatsapp').onclick = () => {
             window.open(`https://wa.me/639174347647?text=${encodedText}`, '_blank');
@@ -1149,6 +1184,106 @@ async function handleCheckoutSubmit(e) {
         btn.disabled = false;
         btn.innerText = "Generate Order Ticket";
     }
+}
+function downloadQuoteImage(ticketId, summaryText) {
+    const canvas = document.createElement('canvas');
+    const width = 820;
+    const padding = 48;
+    const maxTextWidth = width - padding * 2;
+    const ctx = canvas.getContext('2d');
+
+    // Wrap lines cleanly so long addresses or multi-item lists never clip
+    ctx.font = '500 22px "Segoe UI", Inter, sans-serif';
+    const rawLines = summaryText.replace(/\*/g, '').split('\n');
+    const wrappedLines = [];
+
+    for (const line of rawLines) {
+        if (!line.trim()) {
+            wrappedLines.push('');
+            continue;
+        }
+        const words = line.split(' ');
+        let current = '';
+        for (const word of words) {
+            const test = current ? `${current} ${word}` : word;
+            if (ctx.measureText(test).width > maxTextWidth) {
+                if (current) wrappedLines.push(current);
+                current = word;
+            } else {
+                current = test;
+            }
+        }
+        if (current) wrappedLines.push(current);
+    }
+
+    const headerHeight = 165;
+    const footerHeight = 105;
+    const lineHeight = 32;
+    const height = headerHeight + wrappedLines.length * lineHeight + footerHeight + 50;
+
+    canvas.width = width;
+    canvas.height = height;
+
+    // Background
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, width, height);
+
+    // Top Brand Banner
+    ctx.fillStyle = '#2E1065';
+    ctx.fillRect(0, 0, width, headerHeight);
+
+    ctx.fillStyle = '#34D399';
+    ctx.font = '800 34px "Segoe UI", sans-serif';
+    ctx.fillText('GBC DAVAO', padding, 62);
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = '600 18px "Segoe UI", sans-serif';
+    ctx.fillText('Sand & Gravel Supply • Debris Hauling • Mini Backhoe', padding, 96);
+
+    ctx.fillStyle = '#DDD6FE';
+    ctx.font = '500 16px "Segoe UI", sans-serif';
+    ctx.fillText('Purok 8, Waan, Davao City  |  0917 434 7647 / 0993 967 6948', padding, 130);
+
+    // Official Estimate Pill
+    ctx.fillStyle = '#ECFDF5';
+    ctx.fillRect(padding, headerHeight + 22, width - padding * 2, 46);
+    ctx.fillStyle = '#047857';
+    ctx.font = '800 18px "Segoe UI", sans-serif';
+    ctx.fillText(`OFFICIAL SERVICE ESTIMATE   •   ${ticketId}`, padding + 18, headerHeight + 52);
+
+    // Body Lines
+    let y = headerHeight + 105;
+    for (const line of wrappedLines) {
+        if (!line) {
+            y += 14;
+            continue;
+        }
+        const isBoldLine = line.startsWith('Total Est:') || line.startsWith('ORDER DETAILS:') || line.startsWith('GBC ORDER TICKET:');
+        ctx.fillStyle = line.startsWith('Total Est:') ? '#047857' : '#1E1B4B';
+        ctx.font = isBoldLine ? '800 22px "Segoe UI", sans-serif' : '500 21px "Segoe UI", sans-serif';
+        ctx.fillText(line, padding, y);
+        y += lineHeight;
+    }
+
+    // Footer Note
+    const footerY = height - footerHeight;
+    ctx.strokeStyle = '#E2E8F0';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(padding, footerY);
+    ctx.lineTo(width - padding, footerY);
+    ctx.stroke();
+
+    ctx.fillStyle = '#64748B';
+    ctx.font = '500 16px "Segoe UI", sans-serif';
+    ctx.fillText('Generated via GBC Davao Online Dispatch • Rates subject to site verification.', padding, footerY + 36);
+    ctx.fillText(`Issued: ${new Date().toLocaleDateString('en-PH', { year: 'numeric', month: 'short', day: 'numeric' })}`, padding, footerY + 64);
+
+    // Trigger Download
+    const link = document.createElement('a');
+    link.download = `${ticketId}-Estimate.png`;
+    link.href = canvas.toDataURL('image/png');
+    link.click();
 }
 document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {

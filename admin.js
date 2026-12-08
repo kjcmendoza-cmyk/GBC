@@ -4,8 +4,55 @@ import { getAppData } from './davao-data.js';
 let appData;
 let dashboardInitialized = false;
 let cachedOrders = [];
+let lastRenderedOrders = [];
 let unsubscribeOrders = null;
+let isInitialOrdersSnapshot = true;
+let seenPendingOrderIds = new Set();
+let alertsEnabled = false;
 
+function playNewOrderChime() {
+    if (!alertsEnabled) return;
+    try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        const now = ctx.currentTime;
+
+        const playTone = (freq, startOffset, duration) => {
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(freq, now + startOffset);
+            gain.gain.setValueAtTime(0.001, now + startOffset);
+            gain.gain.exponentialRampToValueAtTime(0.18, now + startOffset + 0.02);
+            gain.gain.exponentialRampToValueAtTime(0.0001, now + startOffset + duration);
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start(now + startOffset);
+            osc.stop(now + startOffset + duration + 0.02);
+        };
+
+        playTone(784, 0, 0.16);
+        playTone(1046.5, 0.18, 0.24);
+        setTimeout(() => ctx.close().catch(() => {}), 700);
+    } catch (_) {
+        // Ignore audio restrictions if browser blocks autoplay
+    }
+}
+
+function showNewOrderDesktopAlert(newOrders) {
+    if (!alertsEnabled || !newOrders.length) return;
+    if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+        const first = newOrders[0];
+        const title = newOrders.length === 1
+            ? `New GBC Ticket: ${first.ticketId || 'Pending'}`
+            : `${newOrders.length} New GBC Bookings`;
+        const body = newOrders.length === 1
+            ? `${first.customer?.name || 'Customer'} • ${(first.type || '').toUpperCase()} • ${first.details?.total || ''}`
+            : `Latest: ${first.ticketId || ''} (${first.details?.brgy || ''})`;
+        new Notification(title, { body });
+    }
+}
 const DETAIL_LABELS = {
     material: 'Material',
     type: 'Waste Type',
@@ -69,8 +116,10 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     });
 
-    document.getElementById('btn-logout').addEventListener('click', async () => {
+   document.getElementById('btn-logout').addEventListener('click', async () => {
         if (unsubscribeOrders) unsubscribeOrders();
+        isInitialOrdersSnapshot = true;
+        seenPendingOrderIds.clear();
         await AuthService.logout();
         localStorage.removeItem('gbc_admin_auth');
         location.reload();
@@ -106,7 +155,17 @@ async function showDashboard() {
         clearTimeout(searchTimer);
         searchTimer = setTimeout(renderOrders, 200);
     });
-
+const alertBtn = document.getElementById('btn-toggle-alerts');
+    if (alertBtn) {
+        alertBtn.addEventListener('click', async () => {
+            if (!alertsEnabled && typeof Notification !== 'undefined' && Notification.permission === 'default') {
+                await Notification.requestPermission().catch(() => {});
+            }
+            alertsEnabled = !alertsEnabled;
+            alertBtn.textContent = alertsEnabled ? '🔔 Alerts: On' : '🔕 Alerts: Muted';
+            if (alertsEnabled) playNewOrderChime();
+        });
+    }
     // Manual Block Date Submit
     document.getElementById('block-form').addEventListener('submit', async (e) => {
         e.preventDefault();
@@ -291,13 +350,241 @@ allOrders
                 if (b.notes) usage[b.date].notes.truck = b.notes;
             }
         });
-
+        renderFleetUtilizationStrip(usage);
         await DbService.saveAvailability(usage);
     } catch (err) {
         console.error("Fleet sync error:", err);
     }
 }
+function renderFleetUtilizationStrip(externalUsage = {}) {
+    const container = document.getElementById('fleet-utilization-strip');
+    if (!container || !appData) return;
 
+    const maxTrucks = appData.fleet?.trucks || 4;
+    const maxBackhoes = appData.fleet?.backhoes || 2;
+    const todayStr = getLocalTodayStr();
+
+    const usage = {};
+    const ensureDate = (d) => {
+        if (!usage[d]) {
+            const ext = externalUsage[d] || {};
+            usage[d] = {
+                trucks: 0,
+                backhoes: 0,
+                fullBlockTruck: Boolean(ext.fullBlockTruck),
+                fullBlockBackhoe: Boolean(ext.fullBlockBackhoe)
+            };
+        }
+    };
+
+    Object.keys(externalUsage).forEach(ensureDate);
+
+    cachedOrders
+        .filter(o => ['pending', 'confirmed'].includes(o.status) && o.details?.date)
+        .forEach(o => {
+            const start = o.details.date;
+            if (o.type === 'supply') {
+                ensureDate(start);
+                usage[start].trucks += 1;
+            } else if (o.type === 'hauling') {
+                ensureDate(start);
+                usage[start].trucks += 1;
+                if (o.details.hasBackhoe) usage[start].backhoes += 1;
+            } else if (o.type === 'rental') {
+                const days = Math.max(1, parseInt(o.details.days || 1, 10));
+                for (let i = 0; i < days; i++) {
+                    const dayStr = addDaysToDateStr(start, i);
+                    ensureDate(dayStr);
+                    usage[dayStr].backhoes += 1;
+                }
+                if (o.details.hasHaul) {
+                    ensureDate(start);
+                    usage[start].trucks += 1;
+                }
+            }
+        });
+
+    const dayLabels = ['Today', 'Tomorrow'];
+    const cards = [];
+
+    for (let i = 0; i < 7; i++) {
+        const dateStr = addDaysToDateStr(todayStr, i);
+        const dayData = usage[dateStr] || { trucks: 0, backhoes: 0, fullBlockTruck: false, fullBlockBackhoe: false };
+        const remTrucks = dayData.fullBlockTruck ? 0 : Math.max(0, maxTrucks - dayData.trucks);
+        const remBackhoes = dayData.fullBlockBackhoe ? 0 : Math.max(0, maxBackhoes - dayData.backhoes);
+
+        const [y, m, d] = dateStr.split('-').map(Number);
+        const dt = new Date(y, m - 1, d);
+        const shortDate = dt.toLocaleDateString('en-PH', { weekday: 'short', month: 'short', day: 'numeric' });
+        const heading = dayLabels[i] ? `${dayLabels[i]} (${shortDate})` : shortDate;
+
+        const isTight = remTrucks === 0 || remBackhoes === 0;
+        const borderColor = isTight ? '#F59E0B' : 'var(--purple-border)';
+        const bgColor = isTight ? '#FFFBEB' : '#FAFAFF';
+
+        cards.push(`
+            <div style="flex:1; min-width:145px; background:${bgColor}; border:1.5px solid ${borderColor}; border-radius:10px; padding:0.55rem 0.7rem;">
+                <div style="font-size:0.76rem; font-weight:800; color:var(--purple-dark); margin-bottom:0.25rem;">${escapeHtml(heading)}</div>
+                <div style="font-size:0.78rem; color:var(--text-dark);">🚚 <strong>${remTrucks}/${maxTrucks}</strong> Trucks avail</div>
+                <div style="font-size:0.78rem; color:var(--text-dark);">🚜 <strong>${remBackhoes}/${maxBackhoes}</strong> Backhoes avail</div>
+            </div>
+        `);
+    }
+
+    container.innerHTML = `
+        <div style="background:#FFFFFF; border:1.5px solid var(--purple-border); border-radius:12px; padding:0.75rem 0.85rem;">
+            <strong style="display:block; font-size:0.82rem; color:var(--purple-dark); margin-bottom:0.5rem;">7-Day Fleet Availability</strong>
+            <div style="display:flex; gap:0.5rem; overflow-x:auto; padding-bottom:2px;">
+                ${cards.join('')}
+            </div>
+        </div>
+    `;
+}
+function parseOrderAmount(order) {
+    const raw = order?.quote?.total ?? order?.total ?? order?.amount ?? 0;
+    if (typeof raw === 'number') return Number.isFinite(raw) ? raw : 0;
+    const cleaned = String(raw).replace(/[^0-9.-]/g, '');
+    const num = parseFloat(cleaned);
+    return Number.isFinite(num) ? num : 0;
+}
+
+function getOrderVolumeUnits(order) {
+    if (!order || !order.details) return 0;
+    if (order.type === 'rental') {
+        return Math.max(1, parseInt(order.details.days || 1, 10));
+    }
+    if (order.type === 'hauling') {
+        const haulLoads = Math.max(1, parseInt(order.details.qty || 1, 10));
+        const addonLoads = order.details.hasHaul ? Math.max(1, parseInt(order.details.haulQty || 1, 10)) : 0;
+        return haulLoads + addonLoads;
+    }
+    return Math.max(1, parseInt(order.details.qty || 1, 10));
+}
+
+function formatPeso(amount) {
+    return '₱' + Number(amount || 0).toLocaleString('en-PH', {
+        minimumFractionDigits: 0,
+        maximumFractionDigits: 2
+    });
+}
+
+function renderRevenueSummary(sourceOrders = cachedOrders) {
+    const container = document.getElementById('revenue-load-summary');
+    if (!container) return;
+
+    const list = Array.isArray(sourceOrders) ? sourceOrders : [];
+    let realizedRevenue = 0;
+    let pendingPipeline = 0;
+    let activeLoadsOrDays = 0;
+
+    list.forEach(o => {
+        if (!o || o.status === 'cancelled') return;
+        const amt = parseOrderAmount(o);
+        if (o.status === 'confirmed' || o.status === 'completed') {
+            realizedRevenue += amt;
+        } else if (o.status === 'pending') {
+            pendingPipeline += amt;
+        }
+        if (o.status === 'pending' || o.status === 'confirmed' || o.status === 'completed') {
+            activeLoadsOrDays += getOrderVolumeUnits(o);
+        }
+    });
+
+    container.innerHTML = `
+        <div style="background:#FFFFFF; border:1.5px solid var(--purple-border); border-radius:12px; padding:0.75rem 0.85rem; display:flex; flex-wrap:wrap; gap:0.65rem; align-items:center; justify-content:space-between;">
+            <div style="display:flex; flex-wrap:wrap; gap:0.65rem; flex:1;">
+                <div style="flex:1; min-width:155px; background:#F5F3FF; border:1px solid var(--purple-border); border-radius:10px; padding:0.55rem 0.7rem;">
+                    <div style="font-size:0.74rem; color:var(--text-muted); font-weight:700;">Confirmed + Completed</div>
+                    <div style="font-size:0.98rem; font-weight:800; color:var(--purple-dark);">${escapeHtml(formatPeso(realizedRevenue))}</div>
+                </div>
+                <div style="flex:1; min-width:155px; background:#FFFBEB; border:1px solid #FDE68A; border-radius:10px; padding:0.55rem 0.7rem;">
+                    <div style="font-size:0.74rem; color:#92400E; font-weight:700;">Pending Pipeline</div>
+                    <div style="font-size:0.98rem; font-weight:800; color:#92400E;">${escapeHtml(formatPeso(pendingPipeline))}</div>
+                </div>
+                <div style="flex:1; min-width:155px; background:#FAFAFF; border:1px solid var(--purple-border); border-radius:10px; padding:0.55rem 0.7rem;">
+                    <div style="font-size:0.74rem; color:var(--text-muted); font-weight:700;">Loads / Rental Days</div>
+                    <div style="font-size:0.98rem; font-weight:800; color:var(--purple-dark);">${activeLoadsOrDays}</div>
+                </div>
+            </div>
+            <button type="button" class="btn btn-purple-outline" style="padding:0.55rem 0.85rem; font-size:0.84rem; white-space:nowrap;" onclick="exportOrdersCsv()">⬇ Export CSV</button>
+        </div>
+    `;
+}
+
+function escapeCsvCell(val) {
+    let str = val === null || val === undefined ? '' : String(val);
+    if (/^[=+\-@\t\r]/.test(str)) {
+        str = "'" + str;
+    }
+    return `"${str.replace(/"/g, '""')}"`;
+}
+
+window.exportOrdersCsv = function() {
+    const rowsSource = lastRenderedOrders.length
+        ? lastRenderedOrders
+        : (Array.isArray(cachedOrders) ? cachedOrders : []);
+    if (!rowsSource.length) {
+        alert('No orders available to export.');
+        return;
+    }
+
+    const headers = [
+        'Ticket ID',
+        'Status',
+        'Service Type',
+        'Scheduled Date',
+        'Customer Name',
+        'Phone',
+        'Barangay',
+        'Address',
+        'Driver / Plate',
+        'Material / Waste / Job',
+        'Qty / Days',
+        'Amount (PHP)',
+        'Notes'
+    ];
+
+    const csvRows = [headers.map(escapeCsvCell).join(',')];
+
+    rowsSource.forEach(o => {
+        const spec = o.details?.material || o.details?.type || o.details?.job || '';
+        const qtyOrDays = o.type === 'rental'
+            ? `${o.details?.days || 1} day(s)`
+            : `${getOrderVolumeUnits(o)} load(s)`;
+
+        const row = [
+            o.ticketId || o.id || '',
+            o.status || '',
+            o.type || '',
+            o.details?.date || '',
+            o.customer?.name || '',
+            o.customer?.phone || '',
+            o.details?.brgy || '',
+            o.customer?.address || '',
+            o.driver || '',
+            spec,
+            qtyOrDays,
+            parseOrderAmount(o),
+            o.customer?.notes || ''
+        ];
+        csvRows.push(row.map(escapeCsvCell).join(','));
+    });
+
+    const csvContent = '\uFEFF' + csvRows.join('\r\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    const stamp = typeof getLocalTodayStr === 'function'
+        ? getLocalTodayStr()
+        : new Date().toISOString().slice(0, 10);
+
+    link.href = url;
+    link.setAttribute('download', `gbc-davao-orders-${stamp}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+};
 window.editOrderQuote = function(id, currentQty, currentTotal) {
     const order = cachedOrders.find(o => o.id === id);
     document.getElementById('edit-order-id').value = id;
@@ -332,9 +619,26 @@ async function refreshOrders(shouldSyncAvailability = false) {
         container.innerHTML = `<p class="sub-text" style="text-align:center; padding: 1rem 0;">Connecting to live dispatch feed...</p>`;
         unsubscribeOrders = DbService.subscribeOrders(
             async (orders) => {
+                const currentPendingIds = new Set(
+                    orders.filter(o => o.status === 'pending').map(o => o.id)
+                );
+
+                if (isInitialOrdersSnapshot) {
+                    isInitialOrdersSnapshot = false;
+                } else {
+                    const brandNewPending = orders.filter(
+                        o => o.status === 'pending' && !seenPendingOrderIds.has(o.id)
+                    );
+                    if (brandNewPending.length > 0) {
+                        playNewOrderChime();
+                        showNewOrderDesktopAlert(brandNewPending);
+                    }
+                }
+
+                seenPendingOrderIds = currentPendingIds;
                 cachedOrders = orders;
                 renderOrders();
-                await syncFleetAvailability();
+                renderFleetUtilizationStrip();
             },
             (err) => {
                 container.innerHTML = `<p style="color:#B91C1C; text-align:center;">Failed to load orders: ${escapeHtml(err.message)}</p>`;
@@ -377,6 +681,8 @@ function renderOrders() {
         container.innerHTML = `<p class="sub-text" style="text-align:center; padding: 1.5rem 0;">No orders found matching your filters.</p>`;
         return;
     }
+    lastRenderedOrders = orders;
+    renderRevenueSummary(orders);
 
     container.innerHTML = orders.map(o => {
         const detailItems = Object.entries(o.details || {}).map(([k, v]) => {
@@ -397,7 +703,13 @@ function renderOrders() {
                 </div>
             </div>
         ` : '';
-
+const driverHtml = o.status === 'confirmed' ? `
+            <div style="margin-top:10px; padding:0.65rem; background:#FFFFFF; border:1px solid var(--purple-border); border-radius:8px; display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+                <input type="text" id="driver-input-${escapeHtml(o.id)}" value="${escapeHtml(o.driver || '')}" placeholder="Driver Name / Plate #" style="flex:1; min-width:150px; padding:0.45rem 0.65rem; font-size:0.84rem;">
+                <button type="button" class="btn btn-secondary" style="padding:0.45rem 0.75rem; font-size:0.82rem;" onclick="saveOrderDriver('${escapeHtml(o.id)}')">Save Driver</button>
+                <button type="button" class="btn btn-purple-outline" style="padding:0.45rem 0.75rem; font-size:0.82rem;" onclick="copyDriverSlip('${escapeHtml(o.id)}')">📋 Copy Driver Slip</button>
+            </div>
+        ` : '';
         const waPhone = (o.customer?.phone || '').replace(/^0/, '63');
         const waMsg = encodeURIComponent(
             `Hello ${o.customer?.name || ''}! Your GBC Davao booking (${o.ticketId}) for ${o.details?.date || 'your scheduled date'} is CONFIRMED. Total Est: ${o.details?.total || ''}. Thank you!`
@@ -420,7 +732,8 @@ function renderOrders() {
                     ${detailItems}
                 </ul>
                 ${photosHtml}
-                <div style="margin-top: 14px; display: flex; flex-wrap: wrap; gap: 8px;">
+            ${driverHtml}
+            <div style="margin-top: 14px; display: flex; flex-wrap: wrap; gap: 8px;">
                     ${o.status === 'pending' ? `<button class="btn btn-primary" style="flex:1; padding: 0.55rem;" onclick="updateStatus('${escapeHtml(o.id)}', 'confirmed')">Confirm</button>` : ''}
                     ${o.status === 'confirmed' ? `<button class="btn btn-whatsapp" style="flex:1; padding: 0.55rem;" onclick="updateStatus('${escapeHtml(o.id)}', 'completed')">Complete</button>` : ''}
                     ${o.status === 'confirmed' && waPhone ? `<a href="https://wa.me/${escapeHtml(waPhone)}?text=${waMsg}" target="_blank" rel="noopener" class="btn btn-secondary" style="flex:1; padding: 0.55rem; text-decoration:none;">WhatsApp</a>` : ''}
@@ -440,7 +753,60 @@ window.updateStatus = async function(id, status) {
         alert("Failed to update status: " + err.message);
     }
 };
+window.saveOrderDriver = async function(id) {
+    const input = document.getElementById(`driver-input-${id}`);
+    if (!input) return;
+    const driverVal = input.value.trim();
+    try {
+        await DbService.assignOrderDriver(id, driverVal);
+        const order = cachedOrders.find(o => o.id === id);
+        if (order) order.driver = driverVal;
+        alert(driverVal ? `Driver "${driverVal}" saved!` : 'Driver assignment cleared.');
+    } catch (err) {
+        alert('Failed to save driver: ' + err.message);
+    }
+};
 
+window.copyDriverSlip = async function(id) {
+    const o = cachedOrders.find(item => item.id === id);
+    if (!o) return;
+
+    const inputEl = document.getElementById(`driver-input-${id}`);
+    const driverName = (inputEl ? inputEl.value.trim() : o.driver) || 'Unassigned';
+
+    const lines = [
+        `🚚 *GBC DISPATCH SLIP: ${o.ticketId || id}*`,
+        `Service: ${(o.type || '').toUpperCase()}`,
+        `Date: ${o.details?.date || 'TBD'}`,
+        `Driver / Plate #: ${driverName}`,
+        ''
+    ];
+
+    if (o.details?.material) lines.push(`Material: ${o.details.material}`);
+    if (o.details?.type) lines.push(`Waste Type: ${o.details.type}`);
+    if (o.details?.job) lines.push(`Job Type: ${o.details.job}`);
+    if (o.details?.qty) lines.push(`Loads: ${o.details.qty}`);
+    if (o.details?.days) lines.push(`Days: ${o.details.days}`);
+    if (o.details?.hasBackhoe) lines.push(`Backhoe Add-on: Yes`);
+    if (o.details?.hasHaul) lines.push(`Hauling Add-on: Yes (${o.details.haulQty || 1} loads)`);
+
+    lines.push(
+        `Barangay: ${o.details?.brgy || '—'}`,
+        `Address: ${o.customer?.address || '—'}`,
+        `Customer: ${o.customer?.name || '—'} (${o.customer?.phone || '—'})`
+    );
+
+    if (o.customer?.notes) lines.push(`Notes: ${o.customer.notes}`);
+    if (o.location?.mapUrl) lines.push(`📍 Map Pin: ${o.location.mapUrl}`);
+
+    const slipText = lines.join('\n');
+    try {
+        await navigator.clipboard.writeText(slipText);
+        alert('Driver dispatch slip copied to clipboard! Paste it in your drivers group chat.');
+    } catch (_) {
+        prompt('Copy this dispatch slip:', slipText);
+    }
+};
 window.closeModal = function(id) {
     document.getElementById(id).style.display = 'none';
 };
