@@ -268,54 +268,64 @@ function initMapPicker() {
         { name: 'Calinan Poblacion, Davao City', lat: 7.1869, lng: 125.4542 }
     ];
 
-    async function fetchDavaoPlaces(query) {
+    function getLocalMatches(query) {
         const qLower = query.toLowerCase();
-        const localMatches = DAVAO_QUICK_PLACES.filter(p => {
-            const pLower = p.name.toLowerCase();
-            return pLower.includes(qLower) || qLower.includes(pLower.split(',')[0]);
-        });
+        return DAVAO_QUICK_PLACES.filter(p => p.name.toLowerCase().includes(qLower));
+    }
 
+    async function fetchRemoteDavaoPlaces(query) {
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 2500);
+        const timeoutId = setTimeout(() => controller.abort(), 1500);
+        const queryWords = query.toLowerCase().split(/\s+/).filter(w => w.length >= 2);
 
         try {
-            const photonUrl = `https://photon.komoot.io/api/?q=${encodeURIComponent(query + ' Davao City')}&lat=7.0731&lon=125.6128&limit=6`;
+            const photonUrl = `https://photon.komoot.io/api/?q=${encodeURIComponent(query + ' Davao City')}&lat=7.0731&lon=125.6128&limit=8`;
             const res = await fetch(photonUrl, { signal: controller.signal });
             clearTimeout(timeoutId);
+            if (!res.ok) return [];
 
-            if (res.ok) {
-                const data = await res.json();
-                const remoteMatches = (data.features || [])
-                    .filter(f => {
-                        const [lng, lat] = f.geometry.coordinates;
-                        return lat >= 6.95 && lat <= 7.45 && lng >= 125.25 && lng <= 125.70;
-                    })
-                    .map(f => {
-                        const p = f.properties;
-                        const label = [p.name, p.street, p.district || p.suburb, p.city || 'Davao City']
-                            .filter(Boolean)
-                            .filter((v, i, arr) => arr.indexOf(v) === i)
-                            .join(', ');
-                        return {
-                            lat: f.geometry.coordinates[1],
-                            lng: f.geometry.coordinates[0],
-                            name: label
-                        };
-                    });
-
-                const combined = [...localMatches];
-                for (const r of remoteMatches) {
-                    if (!combined.some(m => m.name.toLowerCase() === r.name.toLowerCase())) {
-                        combined.push(r);
-                    }
-                }
-                return combined.slice(0, 6);
-            }
+            const data = await res.json();
+            return (data.features || [])
+                .filter(f => {
+                    const [lng, lat] = f.geometry.coordinates;
+                    return lat >= 6.95 && lat <= 7.45 && lng >= 125.25 && lng <= 125.70;
+                })
+                .map(f => {
+                    const p = f.properties;
+                    const label = [p.name, p.street, p.district || p.suburb, p.city || 'Davao City']
+                        .filter(Boolean)
+                        .filter((v, i, arr) => arr.indexOf(v) === i)
+                        .join(', ');
+                    return {
+                        lat: f.geometry.coordinates[1],
+                        lng: f.geometry.coordinates[0],
+                        name: label
+                    };
+                })
+                .filter(item => {
+                    const lower = item.name.toLowerCase();
+                    return lower !== 'davao city' && queryWords.some(w => lower.includes(w));
+                });
         } catch (_) {
             clearTimeout(timeoutId);
+            return [];
         }
+    }
 
-        return localMatches;
+    function renderPlaceResults(places) {
+        resultsList.innerHTML = '';
+        if (!places.length) {
+            resultsList.innerHTML = `<li style="color:#64748B; cursor:default;">No matching places found. Try a nearby street or barangay.</li>`;
+            resultsList.style.display = 'block';
+            return;
+        }
+        places.slice(0, 6).forEach(place => {
+            const li = document.createElement('li');
+            li.textContent = place.name;
+            li.addEventListener('click', () => selectSearchPlace(place));
+            resultsList.appendChild(li);
+        });
+        resultsList.style.display = 'block';
     }
 
     function selectSearchPlace(place) {
@@ -327,6 +337,7 @@ function initMapPicker() {
         updatePinnedLocation(place.lat, place.lng, shouldReverse, place.name);
     }
 
+    let searchSeq = 0;
     async function runPlaceSearch() {
         const query = searchInput.value.trim();
         if (query.length < 3) {
@@ -334,30 +345,28 @@ function initMapPicker() {
             return [];
         }
 
-        resultsList.innerHTML = `<li style="color:#64748B; cursor:default;">Searching Davao City...</li>`;
-        resultsList.style.display = 'block';
+        const seq = ++searchSeq;
+        const localMatches = getLocalMatches(query);
 
-        try {
-            const places = await fetchDavaoPlaces(query);
-            resultsList.innerHTML = '';
-
-            if (!places.length) {
-                resultsList.innerHTML = `<li style="color:#64748B; cursor:default;">No matching places found. Try a nearby street or barangay.</li>`;
-                return [];
-            }
-
-            places.forEach(place => {
-                const li = document.createElement('li');
-                li.textContent = place.name;
-                li.addEventListener('click', () => selectSearchPlace(place));
-                resultsList.appendChild(li);
-            });
-            return places;
-        } catch (err) {
-            console.error("Map search error:", err);
-            resultsList.innerHTML = `<li style="color:#B91C1C; cursor:default;">Search unavailable. Please tap the map directly.</li>`;
-            return [];
+        if (localMatches.length > 0) {
+            renderPlaceResults(localMatches);
+        } else {
+            resultsList.innerHTML = `<li style="color:#64748B; cursor:default;">Searching Davao City...</li>`;
+            resultsList.style.display = 'block';
         }
+
+        const remoteMatches = await fetchRemoteDavaoPlaces(query);
+        if (seq !== searchSeq) return localMatches;
+
+        const combined = [...localMatches];
+        for (const r of remoteMatches) {
+            if (!combined.some(m => m.name.toLowerCase() === r.name.toLowerCase())) {
+                combined.push(r);
+            }
+        }
+
+        renderPlaceResults(combined);
+        return combined;
     }
 
     searchInput.addEventListener('input', () => {
