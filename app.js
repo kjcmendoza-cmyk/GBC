@@ -229,36 +229,72 @@ function initMapPicker() {
     const resultsList = document.getElementById('map-search-results');
     let debounceTimer;
 
+    const DAVAO_QUICK_PLACES = [
+        { name: 'Emily Homes, Cabantian, Davao City', lat: 7.1319, lng: 125.6194 },
+        { name: 'Deca Homes, Cabantian, Davao City', lat: 7.1342, lng: 125.6258 },
+        { name: 'Deca Homes, Indangan, Davao City', lat: 7.1536, lng: 125.6031 },
+        { name: 'Deca Homes, Mintal, Davao City', lat: 7.0931, lng: 125.4986 },
+        { name: 'Deca Homes, Mulig / Toril, Davao City', lat: 7.0319, lng: 125.4892 },
+        { name: 'Cabantian, Buhangin District, Davao City', lat: 7.1292, lng: 125.6225 },
+        { name: 'Indangan, Buhangin District, Davao City', lat: 7.1514, lng: 125.6053 },
+        { name: 'Buhangin Proper, Davao City', lat: 7.1156, lng: 125.6164 },
+        { name: 'Communal, Buhangin District, Davao City', lat: 7.1389, lng: 125.6361 },
+        { name: 'Tigatto, Buhangin District, Davao City', lat: 7.1317, lng: 125.5986 },
+        { name: 'Mandug, Buhangin District, Davao City', lat: 7.1636, lng: 125.5881 },
+        { name: 'Waan (GBC HQ), Buhangin District, Davao City', lat: 7.1365, lng: 125.6050 },
+        { name: 'Lanang / SM Lanang, Davao City', lat: 7.0991, lng: 125.6305 },
+        { name: 'J.P. Laurel Ave, Bajada, Davao City', lat: 7.0886, lng: 125.6133 },
+        { name: 'Sasa, Buhangin District, Davao City', lat: 7.1144, lng: 125.6561 },
+        { name: 'Panacan, Bunawan District, Davao City', lat: 7.1458, lng: 125.6583 },
+        { name: 'Tibungco, Bunawan District, Davao City', lat: 7.1856, lng: 125.6458 },
+        { name: 'Bunawan Proper, Davao City', lat: 7.2297, lng: 125.6369 },
+        { name: 'Roxas Avenue, Poblacion District, Davao City', lat: 7.0719, lng: 125.6131 },
+        { name: 'Barrio Obrero, Poblacion District, Davao City', lat: 7.0844, lng: 125.6169 },
+        { name: 'Agdao Public Market / District, Davao City', lat: 7.0864, lng: 125.6267 },
+        { name: 'San Pedro Street, Poblacion, Davao City', lat: 7.0644, lng: 125.6078 },
+        { name: 'Bankerohan, Poblacion District, Davao City', lat: 7.0683, lng: 125.6019 },
+        { name: 'Matina Crossing / Centerpoint, Talomo, Davao City', lat: 7.0569, lng: 125.5758 },
+        { name: 'Matina Aplaya, Talomo District, Davao City', lat: 7.0436, lng: 125.5739 },
+        { name: 'Ecoland / SM City Davao, Talomo, Davao City', lat: 7.0497, lng: 125.5883 },
+        { name: 'Ma-a, Talomo District, Davao City', lat: 7.0711, lng: 125.5867 },
+        { name: 'Bangkal, Talomo District, Davao City', lat: 7.0558, lng: 125.5564 },
+        { name: 'Talomo Proper, Davao City', lat: 7.0469, lng: 125.5486 },
+        { name: 'Puan, Talomo District, Davao City', lat: 7.0439, lng: 125.5342 },
+        { name: 'Catalunan Grande, Talomo District, Davao City', lat: 7.0853, lng: 125.5364 },
+        { name: 'Catalunan Pequeño, Talomo District, Davao City', lat: 7.0664, lng: 125.5228 },
+        { name: 'Mintal, Tugbok District, Davao City', lat: 7.0906, lng: 125.5019 },
+        { name: 'Tugbok Proper, Davao City', lat: 7.0833, lng: 125.5000 },
+        { name: 'Toril Poblacion, Davao City', lat: 7.0186, lng: 125.4956 },
+        { name: 'Calinan Poblacion, Davao City', lat: 7.1869, lng: 125.4542 }
+    ];
+
     async function fetchDavaoPlaces(query) {
-        // 1. Try Photon API first
+        const qLower = query.toLowerCase();
+        const localMatches = DAVAO_QUICK_PLACES.filter(p => p.name.toLowerCase().includes(qLower));
+
         try {
-            const photonUrl = `https://photon.komoot.io/api/?q=${encodeURIComponent(query + ' Davao')}&lat=7.0731&lon=125.6128&limit=5`;
-            const res = await fetch(photonUrl);
+            const arcgisUrl = `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates?SingleLine=${encodeURIComponent(query + ', Davao City, Philippines')}&location=125.6128,7.0731&f=json&maxLocations=5`;
+            const res = await fetch(arcgisUrl);
             if (res.ok) {
                 const data = await res.json();
-                if (data.features && data.features.length > 0) {
-                    return data.features.map(feat => {
-                        const [lng, lat] = feat.geometry.coordinates;
-                        const p = feat.properties;
-                        const name = [p.name, p.street, p.district, p.city].filter(Boolean).join(', ') || query;
-                        return { lat, lng, name };
-                    });
+                const remoteMatches = (data.candidates || []).map(c => ({
+                    lat: c.location.y,
+                    lng: c.location.x,
+                    name: c.address
+                }));
+                const combined = [...localMatches];
+                for (const r of remoteMatches) {
+                    if (!combined.some(m => m.name.toLowerCase() === r.name.toLowerCase())) {
+                        combined.push(r);
+                    }
                 }
+                return combined.slice(0, 6);
             }
         } catch (_) {
-            // Fall through to Nominatim
+            // Fall back to local matches if offline or blocked
         }
 
-        // 2. Fallback to OpenStreetMap Nominatim Search
-        const nomUrl = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query + ', Davao City, Philippines')}&limit=5`;
-        const nomRes = await fetch(nomUrl);
-        if (!nomRes.ok) return [];
-        const nomData = await nomRes.json();
-        return nomData.map(item => ({
-            lat: parseFloat(item.lat),
-            lng: parseFloat(item.lon),
-            name: item.display_name
-        }));
+        return localMatches;
     }
 
     function selectSearchPlace(place) {
