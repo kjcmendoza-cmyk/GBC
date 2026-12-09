@@ -9,7 +9,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-    <link rel="stylesheet" href="styles.css?v=5">
+    <link rel="stylesheet" href="styles.css?v=6">
     <link rel="manifest" href="manifest.json">
     <meta name="theme-color" content="#2E1065">
     <!-- LocalBusiness Schema -->
@@ -92,8 +92,8 @@
             </div>
             <p class="sub-text">Select your construction aggregate below for instant barangay delivery pricing.</p>
             
-            <div class="section-header" style="margin-bottom: 0.65rem;">
-                <span style="font-size: 0.85rem; font-weight: 700; color: var(--text-dark);">Select Loads per Material</span>
+            <div class="step-heading">
+                <span class="step-label"><span class="step-num">1</span> Select Loads per Material</span>
                 <small id="supply-vol-estimate" class="vol-pill">1 Load (~2.8 – 3.0 cu.m.)</small>
             </div>
 
@@ -148,6 +148,13 @@
                     </small>
                 </div>
             </details>
+
+            <hr class="step-divider">
+
+            <div class="step-heading">
+                <span class="step-label"><span class="step-num">2</span> Delivery Location &amp; Schedule</span>
+            </div>
+
             <div class="map-slot">
     <div id="map-picker-wrapper" class="map-picker-card">
         <div class="map-header">
@@ -389,7 +396,7 @@
                     <div style="font-size:0.82rem; color:var(--text-dark); line-height:1.45;">
                         <div><strong>GCash / Account Name:</strong> GBC Davao</div>
                         <div><strong>GCash Number:</strong> 0917 434 7647</div>
-                        <small class="muted-note">Put your QR image at gcash-qr.png in your project folder.</small>
+                        <small class="muted-note">Include your Ticket ID in the transfer notes if possible.</small>
                     </div>
                 </div>
                 <div style="display:flex; gap:0.45rem;">

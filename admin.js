@@ -278,22 +278,17 @@ async function loadBlockedDates() {
         }
 
         container.innerHTML = `
-            <div style="background:#FFFBEB; border:1px solid #FDE68A; border-radius:10px; padding:0.75rem 0.9rem;">
-                <strong style="display:block; font-size:0.82rem; color:#92400E; margin-bottom:0.45rem;">
-                    Blocked Schedule Dates:
-                </strong>
-                <div style="display:flex; flex-wrap:wrap; gap:0.45rem;">
+            <div class="blocked-banner">
+                <strong class="blocked-banner-title">Blocked Schedule Dates:</strong>
+                <div class="blocked-chips">
                     ${cachedBlockedDates.map(b => {
                         const resLabel = b.resource === 'backhoe' ? 'PC30 Backhoe' : 'Dump Truck';
                         const unitTag = b.units === '1' ? ' [1 unit]' : '';
                         const noteText = b.notes ? ` (${escapeHtml(b.notes)})` : '';
                         return `
-                            <span style="display:inline-flex; align-items:center; gap:0.4rem; background:white; border:1px solid #FCD34D; border-radius:999px; padding:0.25rem 0.65rem; font-size:0.78rem; color:#78350F;">
+                            <span class="blocked-chip">
                                 <strong>${resLabel}:</strong> ${escapeHtml(b.date)}${unitTag}${noteText}
-                                <button type="button"
-                                    onclick="removeBlockedDate('${escapeHtml(b.id)}')"
-                                    style="border:none; background:none; color:#B91C1C; font-weight:800; cursor:pointer; font-size:0.9rem; line-height:1;"
-                                    title="Unblock">&times;</button>
+                                <button type="button" onclick="removeBlockedDate('${escapeHtml(b.id)}')" title="Unblock">&times;</button>
                             </span>
                         `;
                     }).join('')}
@@ -547,22 +542,22 @@ function renderRevenueSummary(sourceOrders = cachedOrders) {
     });
 
     container.innerHTML = `
-        <div style="background:#FFFFFF; border:1.5px solid var(--purple-border); border-radius:12px; padding:0.75rem 0.85rem; display:flex; flex-wrap:wrap; gap:0.65rem; align-items:center; justify-content:space-between;">
-            <div style="display:flex; flex-wrap:wrap; gap:0.65rem; flex:1;">
-                <div style="flex:1; min-width:155px; background:#F5F3FF; border:1px solid var(--purple-border); border-radius:10px; padding:0.55rem 0.7rem;">
-                    <div style="font-size:0.74rem; color:var(--text-muted); font-weight:700;">Confirmed + Completed</div>
-                    <div style="font-size:0.98rem; font-weight:800; color:var(--purple-dark);">${escapeHtml(formatPeso(realizedRevenue))}</div>
+        <div class="kpi-strip">
+            <div class="kpi-cards">
+                <div class="kpi-card is-emerald">
+                    <div class="kpi-card-label">Confirmed + Completed</div>
+                    <div class="kpi-card-value">${escapeHtml(formatPeso(realizedRevenue))}</div>
                 </div>
-                <div style="flex:1; min-width:155px; background:#FFFBEB; border:1px solid #FDE68A; border-radius:10px; padding:0.55rem 0.7rem;">
-                    <div style="font-size:0.74rem; color:#92400E; font-weight:700;">Pending Pipeline</div>
-                    <div style="font-size:0.98rem; font-weight:800; color:#92400E;">${escapeHtml(formatPeso(pendingPipeline))}</div>
+                <div class="kpi-card is-amber">
+                    <div class="kpi-card-label">Pending Pipeline</div>
+                    <div class="kpi-card-value">${escapeHtml(formatPeso(pendingPipeline))}</div>
                 </div>
-                <div style="flex:1; min-width:155px; background:#FAFAFF; border:1px solid var(--purple-border); border-radius:10px; padding:0.55rem 0.7rem;">
-                    <div style="font-size:0.74rem; color:var(--text-muted); font-weight:700;">Loads / Rental Days</div>
-                    <div style="font-size:0.98rem; font-weight:800; color:var(--purple-dark);">${activeLoadsOrDays}</div>
+                <div class="kpi-card">
+                    <div class="kpi-card-label">Loads / Rental Days</div>
+                    <div class="kpi-card-value">${activeLoadsOrDays}</div>
                 </div>
             </div>
-            <button type="button" class="btn btn-purple-outline" style="padding:0.55rem 0.85rem; font-size:0.84rem; white-space:nowrap;" onclick="exportOrdersCsv()">⬇ Export Styled Sheet</button>
+            <button type="button" class="btn btn-purple-outline" onclick="exportOrdersCsv()">⬇ Export Styled Sheet</button>
         </div>
     `;
 }
@@ -719,12 +714,12 @@ window.exportOrdersCsv = function() {
                     <td style="background:#2E1065; color:#34D399; font-weight:bold; padding:8px; border:1px solid #2E1065; text-align:center;">
                         =SUMIF(B${startRow}:B${endRow},"&lt;&gt;CANCELLED",L${startRow}:L${endRow})
                     </td>
-                    <td style="background:#2E1065; color:#34D399; font-weight:bold; padding:8px; border:1px solid #2E1065; text-align:right; mso-number-format:'\\₱\\#\\,\\#\\#0\\.00';">
-                        =SUMIF(B${startRow}:B${endRow},"&lt;&gt;CANCELLED",M${startRow}:M${endRow})
-                    </td>
-                    <td style="background:#2E1065; color:#DDD6FE; font-size:8.5pt; padding:8px; border:1px solid #2E1065; mso-number-format:'\₱\#\,\#\#0\.00';">
-    =SUM(M${startRow}:M${endRow})
-</td>
+                   <td style="background:#2E1065; color:#34D399; font-weight:bold; padding:8px; border:1px solid #2E1065; text-align:right; mso-number-format:'\\₱\\#\\,\\#\\#0\\.00';">
+                    =SUMIF(B${startRow}:B${endRow},"&lt;&gt;CANCELLED",M${startRow}:M${endRow})
+                </td>
+                <td style="background:#2E1065; color:#DDD6FE; font-size:8.5pt; padding:8px; border:1px solid #2E1065; mso-number-format:'\\₱\\#\\,\\#\\#0\\.00';">
+                    =SUM(M${startRow}:M${endRow})
+                </td>
                 </tr>
             </table>
         </body>
@@ -932,30 +927,41 @@ const driverHtml = o.status === 'confirmed' ? `
         );
 
         return `
-            <div class="order-card">
+            <div class="order-card status-border-${escapeHtml(o.status)}">
                 <div class="order-header">
-                    <span>${escapeHtml(o.ticketId || o.id)} • ${escapeHtml((o.type || '').toUpperCase())}</span>
+                    <div class="order-title-group">
+                        <span class="order-ticket-id">${escapeHtml(o.ticketId || o.id)}</span>
+                        <span class="order-type-pill">${escapeHtml(o.type || '')}</span>
+                        ${o.details?.date ? `<span class="order-type-pill">📅 ${escapeHtml(o.details.date)}</span>` : ''}
+                    </div>
                     <span class="status-badge status-${escapeHtml(o.status)}">${escapeHtml(o.status)}</span>
                 </div>
-                <p><strong>Customer:</strong> ${escapeHtml(o.customer?.name)}</p>
-                <p><strong>Phone:</strong> <a href="tel:${escapeHtml(o.customer?.phone)}">${escapeHtml(o.customer?.phone)}</a></p>
-                <p><strong>Address:</strong> ${escapeHtml(o.customer?.address)}</p>
-                ${o.customer?.notes ? `<p><strong>Notes:</strong> ${escapeHtml(o.customer.notes)}</p>` : ''}
-                ${sanitizeUrl(o.location?.mapUrl) ? `<p style="margin-top:6px;"><a href="${sanitizeUrl(o.location.mapUrl)}" target="_blank" rel="noopener" style="color:var(--purple); font-weight:700; font-size:0.85rem;">📍 Open Pinned Location in Google Maps</a></p>` : ''}
-                <p><strong>Payment Ref:</strong> ${o.paymentRef ? `<span style="color:#047857; font-weight:700;">${escapeHtml(o.paymentRef)}</span>` : `<span style="color:var(--text-muted);">None saved yet</span>`}</p>
-                <hr style="margin:10px 0; border:0; border-top:1px solid #E2E8F0;">
-                <p><strong>Details:</strong></p>
-                <ul style="margin-left: 20px; font-size: 0.88rem;">
-                    ${detailItems}
-                </ul>
+
+                <div class="order-body-grid">
+                    <div>
+                        <div class="order-col-label">Customer &amp; Site</div>
+                        <p><strong>${escapeHtml(o.customer?.name)}</strong> • <a href="tel:${escapeHtml(o.customer?.phone)}">${escapeHtml(o.customer?.phone)}</a></p>
+                        <p>${escapeHtml(o.customer?.address)}</p>
+                        ${o.customer?.notes ? `<p class="muted-note">Note: ${escapeHtml(o.customer.notes)}</p>` : ''}
+                        ${sanitizeUrl(o.location?.mapUrl) ? `<p style="margin-top:4px;"><a href="${sanitizeUrl(o.location.mapUrl)}" target="_blank" rel="noopener" style="color:var(--purple-main); font-weight:700; font-size:0.83rem;">📍 Open Pinned Location</a></p>` : ''}
+                    </div>
+
+                    <div>
+                        <div class="order-col-label">Dispatch &amp; Quote Details</div>
+                        <ul class="order-details-list">${detailItems}</ul>
+                        <p style="margin-top:6px;"><strong>Payment Ref:</strong> ${o.paymentRef ? `<span style="color:var(--green-hover); font-weight:700;">${escapeHtml(o.paymentRef)}</span>` : `<span class="muted-note">None saved yet</span>`}</p>
+                    </div>
+                </div>
+
                 ${photosHtml}
-            ${driverHtml}
-            <div style="margin-top: 14px; display: flex; flex-wrap: wrap; gap: 8px;">
-                    ${o.status === 'pending' ? `<button class="btn btn-primary" style="flex:1; padding: 0.55rem;" onclick="updateStatus('${escapeHtml(o.id)}', 'confirmed')">Confirm</button>` : ''}
-                    ${o.status === 'confirmed' ? `<button class="btn btn-whatsapp" style="flex:1; padding: 0.55rem;" onclick="updateStatus('${escapeHtml(o.id)}', 'completed')">Complete</button>` : ''}
-                    ${o.status === 'confirmed' && waPhone ? `<a href="https://wa.me/${escapeHtml(waPhone)}?text=${waMsg}" target="_blank" rel="noopener" class="btn btn-secondary" style="flex:1; padding: 0.55rem; text-decoration:none;">WhatsApp</a>` : ''}
-                    ${(o.status === 'pending' || o.status === 'confirmed') && o.type !== 'rental' ? `<button class="btn btn-purple-outline" style="padding: 0.55rem 0.75rem;" onclick="editOrderQuote('${escapeHtml(o.id)}', '${escapeHtml(o.details?.qty || 1)}', '${escapeHtml(o.details?.total || '')}')">Edit Qty/₱</button>` : ''}
-                    ${o.status !== 'completed' && o.status !== 'cancelled' ? `<button class="btn btn-secondary" style="flex:1; padding: 0.55rem;" onclick="updateStatus('${escapeHtml(o.id)}', 'cancelled')">Cancel</button>` : ''}
+                ${driverHtml}
+
+                <div class="order-actions-bar">
+                    ${o.status === 'pending' ? `<button class="btn btn-primary" style="flex:1;" onclick="updateStatus('${escapeHtml(o.id)}', 'confirmed')">Confirm</button>` : ''}
+                    ${o.status === 'confirmed' ? `<button class="btn btn-whatsapp" style="flex:1;" onclick="updateStatus('${escapeHtml(o.id)}', 'completed')">Complete</button>` : ''}
+                    ${o.status === 'confirmed' && waPhone ? `<a href="https://wa.me/${escapeHtml(waPhone)}?text=${waMsg}" target="_blank" rel="noopener" class="btn btn-secondary" style="flex:1; text-decoration:none;">WhatsApp</a>` : ''}
+                    ${(o.status === 'pending' || o.status === 'confirmed') && o.type !== 'rental' ? `<button class="btn btn-purple-outline" onclick="editOrderQuote('${escapeHtml(o.id)}', '${escapeHtml(o.details?.qty || 1)}', '${escapeHtml(o.details?.total || '')}')">Edit Qty/₱</button>` : ''}
+                    ${o.status !== 'completed' && o.status !== 'cancelled' ? `<button class="btn btn-secondary" style="flex:1;" onclick="updateStatus('${escapeHtml(o.id)}', 'cancelled')">Cancel</button>` : ''}
                 </div>
             </div>
         `;
