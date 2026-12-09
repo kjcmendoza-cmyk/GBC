@@ -4,6 +4,7 @@ import { getAppData } from './davao-data.js';
 let appData;
 let dashboardInitialized = false;
 let cachedOrders = [];
+let cachedBlockedDates = [];
 let lastRenderedOrders = [];
 let unsubscribeOrders = null;
 let isInitialOrdersSnapshot = true;
@@ -76,6 +77,14 @@ function escapeHtml(str) {
         .replace(/"/g, '&quot;')
         .replace(/'/g, '&#39;');
 }
+function sanitizeUrl(url) {
+    const raw = String(url ?? '').trim();
+    if (!raw) return '';
+    if (/^(https?:\/\/|data:image\/|\/)/i.test(raw)) {
+        return escapeHtml(raw);
+    }
+    return '';
+}
 function getLocalTodayStr() {
     const now = new Date();
     return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().split('T')[0];
@@ -132,7 +141,8 @@ async function showDashboard() {
 
     appData = await getAppData();
     populateSettings();
-    await Promise.all([refreshOrders(true), loadBlockedDates()]);
+    await loadBlockedDates();
+    await refreshOrders();
 
     if (dashboardInitialized) return;
     dashboardInitialized = true;
@@ -184,7 +194,6 @@ const alertBtn = document.getElementById('btn-toggle-alerts');
             e.target.reset();
             closeModal('block-date-modal');
             await loadBlockedDates();
-            await syncFleetAvailability();
         } catch (err) {
             alert("Failed to block date: " + err.message);
         } finally {
@@ -215,7 +224,7 @@ const alertBtn = document.getElementById('btn-toggle-alerts');
 
             await DbService.updateOrderDetails(id, newQty, newTotal, updatedMaterial, newDate);
             closeModal('edit-quote-modal');
-            await refreshOrders(true);
+            await refreshOrders();
         } catch (err) {
             alert("Failed to update order: " + err.message);
         } finally {
@@ -245,6 +254,7 @@ const alertBtn = document.getElementById('btn-toggle-alerts');
             });
 
             await DbService.saveSettings(appData);
+            renderFleetUtilizationStrip();
             alert("Settings saved successfully!");
         } catch (err) {
             alert("Error saving settings: " + err.message);
@@ -259,28 +269,38 @@ async function loadBlockedDates() {
     const container = document.getElementById('blocked-dates-list');
     try {
         const blocks = await DbService.getBlockedDates();
-        if (!blocks.length) {
+        cachedBlockedDates = Array.isArray(blocks) ? blocks : [];
+
+        if (!cachedBlockedDates.length) {
             container.innerHTML = '';
+            renderFleetUtilizationStrip();
             return;
         }
 
         container.innerHTML = `
             <div style="background:#FFFBEB; border:1px solid #FDE68A; border-radius:10px; padding:0.75rem 0.9rem;">
-                <strong style="display:block; font-size:0.82rem; color:#92400E; margin-bottom:0.45rem;">Blocked Schedule Dates:</strong>
+                <strong style="display:block; font-size:0.82rem; color:#92400E; margin-bottom:0.45rem;">
+                    Blocked Schedule Dates:
+                </strong>
                 <div style="display:flex; flex-wrap:wrap; gap:0.45rem;">
-                    ${blocks.map(b => {
+                    ${cachedBlockedDates.map(b => {
                         const resLabel = b.resource === 'backhoe' ? 'PC30 Backhoe' : 'Dump Truck';
+                        const unitTag = b.units === '1' ? ' [1 unit]' : '';
                         const noteText = b.notes ? ` (${escapeHtml(b.notes)})` : '';
                         return `
                             <span style="display:inline-flex; align-items:center; gap:0.4rem; background:white; border:1px solid #FCD34D; border-radius:999px; padding:0.25rem 0.65rem; font-size:0.78rem; color:#78350F;">
-                                <strong>${resLabel}:</strong> ${escapeHtml(b.date)}${noteText}
-                                <button type="button" onclick="removeBlockedDate('${escapeHtml(b.id)}')" style="border:none; background:none; color:#B91C1C; font-weight:800; cursor:pointer; font-size:0.9rem; line-height:1;" title="Unblock">&times;</button>
+                                <strong>${resLabel}:</strong> ${escapeHtml(b.date)}${unitTag}${noteText}
+                                <button type="button"
+                                    onclick="removeBlockedDate('${escapeHtml(b.id)}')"
+                                    style="border:none; background:none; color:#B91C1C; font-weight:800; cursor:pointer; font-size:0.9rem; line-height:1;"
+                                    title="Unblock">&times;</button>
                             </span>
                         `;
                     }).join('')}
                 </div>
             </div>
         `;
+        renderFleetUtilizationStrip();
     } catch (err) {
         console.error("Error loading blocked dates:", err);
     }
@@ -288,9 +308,12 @@ async function loadBlockedDates() {
 
 window.removeBlockedDate = async function(id) {
     if (!confirm("Remove this blocked date?")) return;
-    await DbService.deleteBlockedDate(id);
+    const target = cachedBlockedDates.find(b => b.id === id);
+    const remainingForDate = target?.date
+        ? cachedBlockedDates.filter(b => b.id !== id && b.date === target.date)
+        : [];
+    await DbService.deleteBlockedDate(id, remainingForDate);
     await loadBlockedDates();
-    await syncFleetAvailability();
 };
 function addDaysToDateStr(dateStr, daysToAdd) {
     const [y, m, d] = dateStr.split('-').map(Number);
@@ -298,89 +321,21 @@ function addDaysToDateStr(dateStr, daysToAdd) {
     return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
 }
 
-async function syncFleetAvailability() {
-    try {
-        const [allOrders, blocks] = await Promise.all([
-            cachedOrders.length ? Promise.resolve(cachedOrders) : DbService.getOrders('All'),
-            DbService.getBlockedDates()
-        ]);
-
-        const usage = {};
-        const ensureDate = (d) => {
-            if (!usage[d]) usage[d] = { trucks: 0, backhoes: 0, fullBlockTruck: false, fullBlockBackhoe: false, notes: {} };
-        };
-
-        // Count pending & confirmed orders against fleet capacity
-allOrders
-    .filter(o => ['pending', 'confirmed'].includes(o.status) && o.details?.date)
-    .forEach(o => {
-        const start = o.details.date;
-        if (o.type === 'supply') {
-            ensureDate(start);
-            usage[start].trucks += 1;
-        } else if (o.type === 'hauling') {
-            ensureDate(start);
-            usage[start].trucks += 1;
-            if (o.details.hasBackhoe) usage[start].backhoes += 1;
-        } else if (o.type === 'rental') {
-            const days = Math.max(1, parseInt(o.details.days || 1, 10));
-            for (let i = 0; i < days; i++) {
-                const dayStr = addDaysToDateStr(start, i);
-                ensureDate(dayStr);
-                usage[dayStr].backhoes += 1;
-            }
-            if (o.details.hasHaul) {
-                ensureDate(start);
-                usage[start].trucks += 1;
-            }
-        }
-    });
-
-        // Apply manual blocks
-        blocks.forEach(b => {
-            if (!b.date) return;
-            ensureDate(b.date);
-            const isAll = !b.units || b.units === 'all';
-            if (b.resource === 'backhoe') {
-                if (isAll) usage[b.date].fullBlockBackhoe = true;
-                else usage[b.date].backhoes += 1;
-                if (b.notes) usage[b.date].notes.backhoe = b.notes;
-            } else {
-                if (isAll) usage[b.date].fullBlockTruck = true;
-                else usage[b.date].trucks += 1;
-                if (b.notes) usage[b.date].notes.truck = b.notes;
-            }
-        });
-        renderFleetUtilizationStrip(usage);
-        await DbService.saveAvailability(usage);
-    } catch (err) {
-        console.error("Fleet sync error:", err);
-    }
-}
-function renderFleetUtilizationStrip(externalUsage = {}) {
-    const container = document.getElementById('fleet-utilization-strip');
-    if (!container || !appData) return;
-
-    const maxTrucks = appData.fleet?.trucks || 4;
-    const maxBackhoes = appData.fleet?.backhoes || 2;
-    const todayStr = getLocalTodayStr();
-
+function buildFleetUsageMap(orders = cachedOrders, blocks = cachedBlockedDates) {
     const usage = {};
     const ensureDate = (d) => {
         if (!usage[d]) {
-            const ext = externalUsage[d] || {};
             usage[d] = {
                 trucks: 0,
                 backhoes: 0,
-                fullBlockTruck: Boolean(ext.fullBlockTruck),
-                fullBlockBackhoe: Boolean(ext.fullBlockBackhoe)
+                fullBlockTruck: false,
+                fullBlockBackhoe: false,
+                notes: {}
             };
         }
     };
 
-    Object.keys(externalUsage).forEach(ensureDate);
-
-    cachedOrders
+    (orders || [])
         .filter(o => ['pending', 'confirmed'].includes(o.status) && o.details?.date)
         .forEach(o => {
             const start = o.details.date;
@@ -405,18 +360,58 @@ function renderFleetUtilizationStrip(externalUsage = {}) {
             }
         });
 
+    (blocks || []).forEach(b => {
+        if (!b.date) return;
+        ensureDate(b.date);
+        const isAll = !b.units || b.units === 'all';
+        if (b.resource === 'backhoe') {
+            if (isAll) usage[b.date].fullBlockBackhoe = true;
+            else usage[b.date].backhoes += 1;
+            if (b.notes) usage[b.date].notes.backhoe = b.notes;
+        } else {
+            if (isAll) usage[b.date].fullBlockTruck = true;
+            else usage[b.date].trucks += 1;
+            if (b.notes) usage[b.date].notes.truck = b.notes;
+        }
+    });
+
+    return usage;
+}
+
+function renderFleetUtilizationStrip(usageOverride = null) {
+    const container = document.getElementById('fleet-utilization-strip');
+    if (!container || !appData) return;
+
+    const maxTrucks = appData.fleet?.trucks || 4;
+    const maxBackhoes = appData.fleet?.backhoes || 2;
+    const todayStr = getLocalTodayStr();
+    const usage = usageOverride || buildFleetUsageMap(cachedOrders, cachedBlockedDates);
+
     const dayLabels = ['Today', 'Tomorrow'];
     const cards = [];
 
     for (let i = 0; i < 7; i++) {
         const dateStr = addDaysToDateStr(todayStr, i);
-        const dayData = usage[dateStr] || { trucks: 0, backhoes: 0, fullBlockTruck: false, fullBlockBackhoe: false };
-        const remTrucks = dayData.fullBlockTruck ? 0 : Math.max(0, maxTrucks - dayData.trucks);
-        const remBackhoes = dayData.fullBlockBackhoe ? 0 : Math.max(0, maxBackhoes - dayData.backhoes);
+        const dayData = usage[dateStr] || {
+            trucks: 0,
+            backhoes: 0,
+            fullBlockTruck: false,
+            fullBlockBackhoe: false
+        };
+        const remTrucks = dayData.fullBlockTruck
+            ? 0
+            : Math.max(0, maxTrucks - dayData.trucks);
+        const remBackhoes = dayData.fullBlockBackhoe
+            ? 0
+            : Math.max(0, maxBackhoes - dayData.backhoes);
 
         const [y, m, d] = dateStr.split('-').map(Number);
         const dt = new Date(y, m - 1, d);
-        const shortDate = dt.toLocaleDateString('en-PH', { weekday: 'short', month: 'short', day: 'numeric' });
+        const shortDate = dt.toLocaleDateString('en-PH', {
+            weekday: 'short',
+            month: 'short',
+            day: 'numeric'
+        });
         const heading = dayLabels[i] ? `${dayLabels[i]} (${shortDate})` : shortDate;
 
         const isTight = remTrucks === 0 || remBackhoes === 0;
@@ -425,39 +420,53 @@ function renderFleetUtilizationStrip(externalUsage = {}) {
 
         cards.push(`
             <div style="flex:1; min-width:145px; background:${bgColor}; border:1.5px solid ${borderColor}; border-radius:10px; padding:0.55rem 0.7rem;">
-                <div style="font-size:0.76rem; font-weight:800; color:var(--purple-dark); margin-bottom:0.25rem;">${escapeHtml(heading)}</div>
-                <div style="font-size:0.78rem; color:var(--text-dark);">🚚 <strong>${remTrucks}/${maxTrucks}</strong> Trucks avail</div>
-                <div style="font-size:0.78rem; color:var(--text-dark);">🚜 <strong>${remBackhoes}/${maxBackhoes}</strong> Backhoes avail</div>
+                <div style="font-size:0.76rem; font-weight:800; color:var(--purple-dark); margin-bottom:0.25rem;">
+                    ${escapeHtml(heading)}
+                </div>
+                <div style="font-size:0.78rem; color:var(--text-dark);">
+                    🚚 <strong>${remTrucks}/${maxTrucks}</strong> Trucks avail
+                </div>
+                <div style="font-size:0.78rem; color:var(--text-dark);">
+                    🚜 <strong>${remBackhoes}/${maxBackhoes}</strong> Backhoes avail
+                </div>
             </div>
         `);
     }
 
     container.innerHTML = `
         <div style="background:#FFFFFF; border:1.5px solid var(--purple-border); border-radius:12px; padding:0.75rem 0.85rem;">
-            <strong style="display:block; font-size:0.82rem; color:var(--purple-dark); margin-bottom:0.5rem;">7-Day Fleet Availability</strong>
+            <strong style="display:block; font-size:0.82rem; color:var(--purple-dark); margin-bottom:0.5rem;">
+                7-Day Fleet Availability
+            </strong>
             <div style="display:flex; gap:0.5rem; overflow-x:auto; padding-bottom:2px;">
                 ${cards.join('')}
             </div>
         </div>
     `;
 }
-function parseOrderAmount(order) {
-    const raw = order?.quote?.total ?? order?.total ?? order?.amount ?? 0;
+function parsePesoNumber(raw) {
     if (typeof raw === 'number') return Number.isFinite(raw) ? raw : 0;
-    const cleaned = String(raw).replace(/[^0-9.-]/g, '');
-    const num = parseFloat(cleaned);
+    if (raw === null || raw === undefined) return 0;
+    const match = String(raw).match(/-?\d[\d,]*(?:\.\d+)?/);
+    if (!match) return 0;
+    const num = parseFloat(match[0].replace(/,/g, ''));
     return Number.isFinite(num) ? num : 0;
+}
+
+function parseOrderAmount(order) {
+    if (typeof order?.totalAmount === 'number' && Number.isFinite(order.totalAmount)) {
+        return order.totalAmount;
+    }
+    const raw = order?.details?.total ?? order?.quote?.total ?? order?.total ?? order?.amount ?? 0;
+    return parsePesoNumber(raw);
 }
 
 function getOrderVolumeUnits(order) {
     if (!order || !order.details) return 0;
     if (order.type === 'rental') {
-        return Math.max(1, parseInt(order.details.days || 1, 10));
-    }
-    if (order.type === 'hauling') {
-        const haulLoads = Math.max(1, parseInt(order.details.qty || 1, 10));
+        const days = Math.max(1, parseInt(order.details.days || 1, 10));
         const addonLoads = order.details.hasHaul ? Math.max(1, parseInt(order.details.haulQty || 1, 10)) : 0;
-        return haulLoads + addonLoads;
+        return days + addonLoads;
     }
     return Math.max(1, parseInt(order.details.qty || 1, 10));
 }
@@ -521,13 +530,11 @@ function escapeCsvCell(val) {
 }
 
 window.exportOrdersCsv = function() {
-    const rowsSource = lastRenderedOrders.length
-        ? lastRenderedOrders
-        : (Array.isArray(cachedOrders) ? cachedOrders : []);
+    const rowsSource = Array.isArray(lastRenderedOrders) ? lastRenderedOrders : [];
     if (!rowsSource.length) {
         alert('No orders available to export.');
         return;
-    }
+    } 
 
     const headers = [
         'Ticket ID',
@@ -550,7 +557,9 @@ window.exportOrdersCsv = function() {
     rowsSource.forEach(o => {
         const spec = o.details?.material || o.details?.type || o.details?.job || '';
         const qtyOrDays = o.type === 'rental'
-            ? `${o.details?.days || 1} day(s)`
+            ? `${o.details?.days || 1} day(s)${
+                o.details?.hasHaul ? ` + ${o.details?.haulQty || 1} load(s)` : ''
+              }`
             : `${getOrderVolumeUnits(o)} load(s)`;
 
         const row = [
@@ -605,27 +614,70 @@ window.editOrderQuote = function(id, currentQty, currentTotal) {
 
     document.getElementById('edit-quote-modal').style.display = 'flex';
 };
+const ticketStatusCache = new Map();
+const ACTIVE_REF_CACHE_TTL_MS = 45000;
+
 async function attachPaymentRefs(orders) {
     if (!Array.isArray(orders) || !orders.length) return orders;
-    const keys = orders.flatMap(o => [o.ticketId, o.id].filter(Boolean));
-    const statusMap = await DbService.getTicketStatuses(keys);
+
+    const now = Date.now();
+    const keysToFetch = [];
+
+    orders.forEach(o => {
+        const key = String(o.ticketId || o.id || '').trim();
+        if (!key) return;
+
+        if (o.paymentRef) {
+            ticketStatusCache.set(key, { paymentRef: o.paymentRef, fetchedAt: now });
+            return;
+        }
+
+        const cached = ticketStatusCache.get(key);
+        if (!cached) {
+            keysToFetch.push(key);
+            return;
+        }
+
+        // Once a paymentRef is found or the order is closed, no need to re-fetch
+        if (cached.paymentRef || !['pending', 'confirmed'].includes(o.status)) {
+            return;
+        }
+
+        // Re-check active unpaid orders after TTL (or immediately in DEMO_MODE)
+        const ttl = DEMO_MODE ? 0 : ACTIVE_REF_CACHE_TTL_MS;
+        if (now - cached.fetchedAt >= ttl) {
+            keysToFetch.push(key);
+        }
+    });
+
+    if (keysToFetch.length > 0) {
+        const statusMap = await DbService.getTicketStatuses(keysToFetch);
+        keysToFetch.forEach(key => {
+            const matched = statusMap[key] || null;
+            ticketStatusCache.set(key, {
+                paymentRef: matched?.paymentRef || '',
+                fetchedAt: now
+            });
+        });
+    }
 
     return orders.map(o => {
-        const matched = statusMap[o.ticketId] || statusMap[o.id] || null;
+        const key = String(o.ticketId || o.id || '').trim();
+        const cached = key ? ticketStatusCache.get(key) : null;
         return {
             ...o,
-            paymentRef: matched?.paymentRef || o.paymentRef || ''
+            paymentRef: cached?.paymentRef || o.paymentRef || ''
         };
     });
 }
-async function refreshOrders(shouldSyncAvailability = false) {
+async function refreshOrders() {
     const container = document.getElementById('orders-list');
 
     if (DEMO_MODE) {
         const rawOrders = await DbService.getOrders('All');
         cachedOrders = await attachPaymentRefs(rawOrders);
-        if (shouldSyncAvailability) await syncFleetAvailability();
         renderOrders();
+        renderFleetUtilizationStrip();
         return;
     }
 
@@ -633,21 +685,18 @@ async function refreshOrders(shouldSyncAvailability = false) {
         container.innerHTML = `<p class="sub-text" style="text-align:center; padding: 1rem 0;">Connecting to live dispatch feed...</p>`;
         unsubscribeOrders = DbService.subscribeOrders(
             async (orders) => {
-                const currentPendingIds = new Set(
-                    orders.filter(o => o.status === 'pending').map(o => o.id)
-                );
+                const pendingOrders = orders.filter(o => o.status === 'pending');
+                    const currentPendingIds = new Set(pendingOrders.map(o => o.id));
 
-                if (isInitialOrdersSnapshot) {
-                    isInitialOrdersSnapshot = false;
-                } else {
-                    const brandNewPending = orders.filter(
-                        o => o.status === 'pending' && !seenPendingOrderIds.has(o.id)
-                    );
-                    if (brandNewPending.length > 0) {
-                        playNewOrderChime();
-                        showNewOrderDesktopAlert(brandNewPending);
+                    if (isInitialOrdersSnapshot) {
+                        isInitialOrdersSnapshot = false;
+                    } else {
+                        const newPendingOrders = pendingOrders.filter(o => !seenPendingOrderIds.has(o.id));
+                        if (newPendingOrders.length > 0) {
+                            playNewOrderChime();
+                            showNewOrderDesktopAlert(newPendingOrders);
+                        }
                     }
-                }
 
                 seenPendingOrderIds = currentPendingIds;
                 cachedOrders = await attachPaymentRefs(orders);
@@ -658,8 +707,6 @@ async function refreshOrders(shouldSyncAvailability = false) {
                 container.innerHTML = `<p style="color:#B91C1C; text-align:center;">Failed to load orders: ${escapeHtml(err.message)}</p>`;
             }
         );
-    } else if (shouldSyncAvailability) {
-        await syncFleetAvailability();
     }
 }
 
@@ -696,12 +743,13 @@ function renderOrders() {
         );
     }
 
+    lastRenderedOrders = orders;
+    renderRevenueSummary(orders);
     if (orders.length === 0) {
         container.innerHTML = `<p class="sub-text" style="text-align:center; padding: 1.5rem 0;">No orders found matching your filters.</p>`;
         return;
     }
-    lastRenderedOrders = orders;
-    renderRevenueSummary(orders);
+    
 
     container.innerHTML = orders.map(o => {
         const detailItems = Object.entries(o.details || {}).map(([k, v]) => {
@@ -711,17 +759,20 @@ function renderOrders() {
         }).join('');
 
         const photosHtml = (o.photos && o.photos.length > 0) ? `
-            <div style="margin-top:8px;">
-                <strong style="font-size:0.82rem;">Site Photos:</strong>
-                <div class="photo-preview-grid">
-                    ${o.photos.map(url => `
-                        <a href="${escapeHtml(url)}" target="_blank" rel="noopener">
-                            <img src="${escapeHtml(url)}" alt="Waste pile photo">
-                        </a>
-                    `).join('')}
-                </div>
+        <div style="margin-top:8px;">
+            <strong style="font-size:0.82rem;">Site Photos:</strong>
+            <div class="photo-preview-grid">
+                ${o.photos.map(url => {
+                    const safeUrl = sanitizeUrl(url);
+                    return safeUrl ? `
+                        <a href="#" onclick="event.preventDefault(); openPhotoPreview(this.querySelector('img').src);">
+    <img src="${safeUrl}" alt="Waste pile photo">
+</a>
+                    ` : '';
+                }).join('')}
             </div>
-        ` : '';
+        </div>
+    ` : '';
 const driverHtml = o.status === 'confirmed' ? `
             <div style="margin-top:10px; padding:0.65rem; background:#FFFFFF; border:1px solid var(--purple-border); border-radius:8px; display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
                 <input type="text" id="driver-input-${escapeHtml(o.id)}" value="${escapeHtml(o.driver || '')}" placeholder="Driver Name / Plate #" style="flex:1; min-width:150px; padding:0.45rem 0.65rem; font-size:0.84rem;">
@@ -744,7 +795,7 @@ const driverHtml = o.status === 'confirmed' ? `
                 <p><strong>Phone:</strong> <a href="tel:${escapeHtml(o.customer?.phone)}">${escapeHtml(o.customer?.phone)}</a></p>
                 <p><strong>Address:</strong> ${escapeHtml(o.customer?.address)}</p>
                 ${o.customer?.notes ? `<p><strong>Notes:</strong> ${escapeHtml(o.customer.notes)}</p>` : ''}
-                ${o.location?.mapUrl ? `<p style="margin-top:6px;"><a href="${escapeHtml(o.location.mapUrl)}" target="_blank" rel="noopener" style="color:#059669; font-weight:700; text-decoration:none;">📍 View Pinned Location on Map →</a></p>` : ''}
+                ${sanitizeUrl(o.location?.mapUrl) ? `<p style="margin-top:6px;"><a href="${sanitizeUrl(o.location.mapUrl)}" target="_blank" rel="noopener" style="color:var(--purple); font-weight:700; font-size:0.85rem;">📍 Open Pinned Location in Google Maps</a></p>` : ''}
                 <p><strong>Payment Ref:</strong> ${o.paymentRef ? `<span style="color:#047857; font-weight:700;">${escapeHtml(o.paymentRef)}</span>` : `<span style="color:var(--text-muted);">None saved yet</span>`}</p>
                 <hr style="margin:10px 0; border:0; border-top:1px solid #E2E8F0;">
                 <p><strong>Details:</strong></p>
@@ -764,11 +815,23 @@ const driverHtml = o.status === 'confirmed' ? `
         `;
     }).join('');
 }
-
+window.openPhotoPreview = function(src) {
+    if (!src) return;
+    if (src.startsWith('data:')) {
+        const [header, b64] = src.split(',');
+        const mime = (header.match(/data:(.*?);/) || [])[1] || 'image/jpeg';
+        const bin = atob(b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        window.open(URL.createObjectURL(new Blob([bytes], { type: mime })), '_blank', 'noopener');
+        return;
+    }
+    window.open(src, '_blank', 'noopener');
+};
 window.updateStatus = async function(id, status) {
     try {
         await DbService.updateOrderStatus(id, status);
-        await refreshOrders(true);
+        await refreshOrders();
     } catch (err) {
         alert("Failed to update status: " + err.message);
     }

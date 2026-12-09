@@ -532,7 +532,7 @@ function panMapToBarangay(brgyName) {
         marker.setLatLng(coords[key]);
     }
 }
-function compressImage(file, maxDimension = 800, quality = 0.65) {
+function compressImage(file, maxDimension = 640, quality = 0.6) {
     return new Promise((resolve, reject) => {
         const img = new Image();
         const objectUrl = URL.createObjectURL(file);

@@ -42,6 +42,8 @@ const firebaseConfig = {
 
 // Set to true for local browser-only testing, false for live Firebase
 export const DEMO_MODE = false;
+// Keep false on Firebase's free Spark plan (stores compressed hauling photos in Firestore)
+export const USE_FIREBASE_STORAGE = false;
 
 let db, auth, storage;
 
@@ -49,9 +51,63 @@ if (!DEMO_MODE) {
     const app = initializeApp(firebaseConfig);
     db = getFirestore(app);
     auth = getAuth(app);
-    storage = getStorage(app);
+    if (USE_FIREBASE_STORAGE) storage = getStorage(app);
+}
+function addDaysToDateStr(dateStr, daysToAdd) {
+    const [y, m, d] = String(dateStr).split('-').map(Number);
+    const dt = new Date(y, m - 1, d + daysToAdd);
+    return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
 }
 
+function getOrderSlotRequests(order) {
+    if (!order || !['pending', 'confirmed'].includes(order.status) || !order.details?.date) {
+        return [];
+    }
+    const start = order.details.date;
+    const slots = [];
+
+    if (order.type === 'supply') {
+        slots.push({ date: start, resource: 'truck', count: 1 });
+    } else if (order.type === 'hauling') {
+        slots.push({ date: start, resource: 'truck', count: 1 });
+        if (order.details.hasBackhoe) {
+            slots.push({ date: start, resource: 'backhoe', count: 1 });
+        }
+    } else if (order.type === 'rental') {
+        const days = Math.max(1, parseInt(order.details.days || 1, 10));
+        for (let i = 0; i < days; i++) {
+            slots.push({ date: addDaysToDateStr(start, i), resource: 'backhoe', count: 1 });
+        }
+        if (order.details.hasHaul) {
+            slots.push({ date: start, resource: 'truck', count: 1 });
+        }
+    }
+    return slots;
+}
+
+function buildUpdatedAvailabilityDates(currentAvail, oldSlots, newSlots) {
+    const deltas = {};
+    const addDelta = (date, resource, diff) => {
+        if (!date) return;
+        if (!deltas[date]) deltas[date] = { truck: 0, backhoe: 0 };
+        deltas[date][resource] += diff;
+    };
+
+    oldSlots.forEach(s => addDelta(s.date, s.resource, -s.count));
+    newSlots.forEach(s => addDelta(s.date, s.resource, s.count));
+
+    const dateUpdates = {};
+    for (const [date, diff] of Object.entries(deltas)) {
+        if (diff.truck === 0 && diff.backhoe === 0) continue;
+        const existing = currentAvail[date] || {};
+        dateUpdates[date] = {
+            ...existing,
+            trucks: Math.max(0, (existing.trucks || 0) + diff.truck),
+            backhoes: Math.max(0, (existing.backhoes || 0) + diff.backhoe)
+        };
+    }
+    return dateUpdates;
+}
 export const DbService = {
     async savePaymentReference(ticketId, refCode) {
         if (DEMO_MODE) {
@@ -197,28 +253,72 @@ async reserveAndSaveOrder(orderData, slotRequests, fleetLimits) {
         return newBookingRef.id;
     },
 async updateOrderDetails(id, newQty, newTotal, newMaterial = null, newDate = null) {
+        const match = String(newTotal ?? '').match(/-?\d[\d,]*(?:\.\d+)?/);
+        const parsedAmount = match ? parseFloat(match[0].replace(/,/g, '')) : 0;
+        const totalAmount = Number.isFinite(parsedAmount) ? parsedAmount : 0;
+
         if (DEMO_MODE) {
             const orders = JSON.parse(localStorage.getItem('gbc_orders') || '[]');
+            const avail = JSON.parse(localStorage.getItem('gbc_availability') || '{}');
             const idx = orders.findIndex(o => o.id === id);
             if (idx > -1 && orders[idx].details) {
+                const oldSlots = getOrderSlotRequests(orders[idx]);
                 orders[idx].details.qty = newQty;
                 orders[idx].details.total = newTotal;
+                orders[idx].totalAmount = totalAmount;
                 if (newMaterial !== null) orders[idx].details.material = newMaterial;
                 if (newDate) orders[idx].details.date = newDate;
+                const newSlots = getOrderSlotRequests(orders[idx]);
+                Object.assign(avail, buildUpdatedAvailabilityDates(avail, oldSlots, newSlots));
             }
             localStorage.setItem('gbc_orders', JSON.stringify(orders));
+            localStorage.setItem('gbc_availability', JSON.stringify(avail));
             return;
         }
-        const updates = {
-            "details.qty": newQty,
-            "details.total": newTotal
-        };
-        if (newMaterial !== null) updates["details.material"] = newMaterial;
-        if (newDate) updates["details.date"] = newDate;
-        await updateDoc(doc(db, "bookings", id), updates);
-    },
 
-    subscribeOrders(callback, onError, maxResults = 100) {
+        const bookingRef = doc(db, "bookings", id);
+        const availRef = doc(db, "settings", "availability");
+
+        await runTransaction(db, async (tx) => {
+            const [bookingSnap, availSnap] = await Promise.all([
+                tx.get(bookingRef),
+                tx.get(availRef)
+            ]);
+            if (!bookingSnap.exists()) throw new Error("Booking not found.");
+
+            const existingOrder = bookingSnap.data();
+            const currentAvail = availSnap.exists() ? availSnap.data() : {};
+
+            const updatedOrder = {
+                ...existingOrder,
+                details: {
+                    ...(existingOrder.details || {}),
+                    qty: newQty,
+                    total: newTotal,
+                    ...(newMaterial !== null ? { material: newMaterial } : {}),
+                    ...(newDate ? { date: newDate } : {})
+                }
+            };
+
+            const oldSlots = getOrderSlotRequests(existingOrder);
+            const newSlots = getOrderSlotRequests(updatedOrder);
+            const dateUpdates = buildUpdatedAvailabilityDates(currentAvail, oldSlots, newSlots);
+
+            const bookingUpdates = {
+                "details.qty": newQty,
+                "details.total": newTotal,
+                totalAmount
+            };
+            if (newMaterial !== null) bookingUpdates["details.material"] = newMaterial;
+            if (newDate) bookingUpdates["details.date"] = newDate;
+
+            tx.update(bookingRef, bookingUpdates);
+            if (Object.keys(dateUpdates).length > 0) {
+                tx.set(availRef, dateUpdates, { merge: true });
+            }
+        });
+    },
+subscribeOrders(callback, onError, maxResults = 100) {
         if (DEMO_MODE) {
             callback(JSON.parse(localStorage.getItem('gbc_orders') || '[]'));
             return () => {};
@@ -235,7 +335,6 @@ async updateOrderDetails(id, newQty, newTotal, newMaterial = null, newDate = nul
             }
         );
     },
-
     async getAvailability() {
         if (DEMO_MODE) {
             const data = localStorage.getItem('gbc_availability');
@@ -273,12 +372,41 @@ async updateOrderDetails(id, newQty, newTotal, newMaterial = null, newDate = nul
     async updateOrderStatus(id, newStatus) {
         if (DEMO_MODE) {
             const orders = JSON.parse(localStorage.getItem('gbc_orders') || '[]');
+            const avail = JSON.parse(localStorage.getItem('gbc_availability') || '{}');
             const idx = orders.findIndex(o => o.id === id);
-            if (idx > -1) orders[idx].status = newStatus;
+            if (idx > -1) {
+                const oldSlots = getOrderSlotRequests(orders[idx]);
+                orders[idx].status = newStatus;
+                const newSlots = getOrderSlotRequests(orders[idx]);
+                Object.assign(avail, buildUpdatedAvailabilityDates(avail, oldSlots, newSlots));
+            }
             localStorage.setItem('gbc_orders', JSON.stringify(orders));
+            localStorage.setItem('gbc_availability', JSON.stringify(avail));
             return;
         }
-        await updateDoc(doc(db, "bookings", id), { status: newStatus });
+
+        const bookingRef = doc(db, "bookings", id);
+        const availRef = doc(db, "settings", "availability");
+
+        await runTransaction(db, async (tx) => {
+            const [bookingSnap, availSnap] = await Promise.all([
+                tx.get(bookingRef),
+                tx.get(availRef)
+            ]);
+            if (!bookingSnap.exists()) throw new Error("Booking not found.");
+
+            const existingOrder = bookingSnap.data();
+            const currentAvail = availSnap.exists() ? availSnap.data() : {};
+
+            const oldSlots = getOrderSlotRequests(existingOrder);
+            const newSlots = getOrderSlotRequests({ ...existingOrder, status: newStatus });
+            const dateUpdates = buildUpdatedAvailabilityDates(currentAvail, oldSlots, newSlots);
+
+            tx.update(bookingRef, { status: newStatus });
+            if (Object.keys(dateUpdates).length > 0) {
+                tx.set(availRef, dateUpdates, { merge: true });
+            }
+        });
     },
 async assignOrderDriver(id, driverInfo) {
         if (DEMO_MODE) {
@@ -334,28 +462,144 @@ async assignOrderDriver(id, driverInfo) {
     },
 
     async addBlockedDate(blockData) {
+        const isAll = !blockData.units || blockData.units === 'all';
+        const isBackhoe = blockData.resource === 'backhoe';
+
         if (DEMO_MODE) {
             const list = JSON.parse(localStorage.getItem('gbc_blocked_dates') || '[]');
+            const avail = JSON.parse(localStorage.getItem('gbc_availability') || '{}');
             const item = { id: 'blk_' + Date.now(), ...blockData };
             list.push(item);
+
+            if (blockData.date) {
+                const day = avail[blockData.date] || { trucks: 0, backhoes: 0, notes: {} };
+                if (isAll) {
+                    day[isBackhoe ? 'fullBlockBackhoe' : 'fullBlockTruck'] = true;
+                } else {
+                    const key = isBackhoe ? 'backhoes' : 'trucks';
+                    day[key] = (day[key] || 0) + 1;
+                }
+                if (blockData.notes) {
+                    day.notes = { ...(day.notes || {}), [isBackhoe ? 'backhoe' : 'truck']: blockData.notes };
+                }
+                avail[blockData.date] = day;
+            }
             localStorage.setItem('gbc_blocked_dates', JSON.stringify(list));
+            localStorage.setItem('gbc_availability', JSON.stringify(avail));
             return item.id;
         }
-        const docRef = await addDoc(collection(db, "blocked_dates"), {
-            ...blockData,
-            createdAt: new Date()
+
+        const newBlockRef = doc(collection(db, "blocked_dates"));
+        const availRef = doc(db, "settings", "availability");
+
+        await runTransaction(db, async (tx) => {
+            const availSnap = await tx.get(availRef);
+            const currentAvail = availSnap.exists() ? availSnap.data() : {};
+
+            tx.set(newBlockRef, {
+                ...blockData,
+                createdAt: new Date()
+            });
+
+            if (blockData.date) {
+                const existing = currentAvail[blockData.date] || {};
+                const updatedDay = { ...existing };
+
+                if (isAll) {
+                    updatedDay[isBackhoe ? 'fullBlockBackhoe' : 'fullBlockTruck'] = true;
+                } else {
+                    const key = isBackhoe ? 'backhoes' : 'trucks';
+                    updatedDay[key] = (existing[key] || 0) + 1;
+                }
+                if (blockData.notes) {
+                    updatedDay.notes = {
+                        ...(existing.notes || {}),
+                        [isBackhoe ? 'backhoe' : 'truck']: blockData.notes
+                    };
+                }
+                tx.set(availRef, { [blockData.date]: updatedDay }, { merge: true });
+            }
         });
-        return docRef.id;
+
+        return newBlockRef.id;
     },
 
-    async deleteBlockedDate(id) {
+    async deleteBlockedDate(id, remainingBlocksForDate = []) {
         if (DEMO_MODE) {
-            const list = JSON.parse(localStorage.getItem('gbc_blocked_dates') || '[]')
-                .filter(item => item.id !== id);
-            localStorage.setItem('gbc_blocked_dates', JSON.stringify(list));
+            const list = JSON.parse(localStorage.getItem('gbc_blocked_dates') || '[]');
+            const target = list.find(item => item.id === id);
+            const nextList = list.filter(item => item.id !== id);
+            const avail = JSON.parse(localStorage.getItem('gbc_availability') || '{}');
+
+            if (target?.date && avail[target.date]) {
+                const isAll = !target.units || target.units === 'all';
+                const isBackhoe = target.resource === 'backhoe';
+                const day = { ...avail[target.date] };
+                const sameResRemaining = nextList.filter(
+                    b => b.date === target.date && b.resource === target.resource
+                );
+                if (isAll) {
+                    day[isBackhoe ? 'fullBlockBackhoe' : 'fullBlockTruck'] =
+                        sameResRemaining.some(b => !b.units || b.units === 'all');
+                } else {
+                    const key = isBackhoe ? 'backhoes' : 'trucks';
+                    day[key] = Math.max(0, (day[key] || 0) - 1);
+                }
+                const noteBlock = sameResRemaining.find(b => b.notes);
+                const notes = { ...(day.notes || {}) };
+                if (noteBlock) notes[isBackhoe ? 'backhoe' : 'truck'] = noteBlock.notes;
+                else delete notes[isBackhoe ? 'backhoe' : 'truck'];
+                day.notes = notes;
+                avail[target.date] = day;
+            }
+
+            localStorage.setItem('gbc_blocked_dates', JSON.stringify(nextList));
+            localStorage.setItem('gbc_availability', JSON.stringify(avail));
             return;
         }
-        await deleteDoc(doc(db, "blocked_dates", id));
+
+        const blockRef = doc(db, "blocked_dates", id);
+        const availRef = doc(db, "settings", "availability");
+
+        await runTransaction(db, async (tx) => {
+            const [blockSnap, availSnap] = await Promise.all([
+                tx.get(blockRef),
+                tx.get(availRef)
+            ]);
+            if (!blockSnap.exists()) return;
+
+            const target = blockSnap.data();
+            const currentAvail = availSnap.exists() ? availSnap.data() : {};
+
+            tx.delete(blockRef);
+
+            if (target.date) {
+                const isAll = !target.units || target.units === 'all';
+                const isBackhoe = target.resource === 'backhoe';
+                const existing = currentAvail[target.date] || {};
+                const updatedDay = { ...existing };
+
+                const sameResRemaining = (remainingBlocksForDate || []).filter(
+                    b => b.id !== id && b.date === target.date && b.resource === target.resource
+                );
+
+                if (isAll) {
+                    updatedDay[isBackhoe ? 'fullBlockBackhoe' : 'fullBlockTruck'] =
+                        sameResRemaining.some(b => !b.units || b.units === 'all');
+                } else {
+                    const key = isBackhoe ? 'backhoes' : 'trucks';
+                    updatedDay[key] = Math.max(0, (existing[key] || 0) - 1);
+                }
+
+                const noteBlock = sameResRemaining.find(b => b.notes);
+                const notes = { ...(existing.notes || {}) };
+                if (noteBlock) notes[isBackhoe ? 'backhoe' : 'truck'] = noteBlock.notes;
+                else delete notes[isBackhoe ? 'backhoe' : 'truck'];
+                updatedDay.notes = notes;
+
+                tx.set(availRef, { [target.date]: updatedDay }, { merge: true });
+            }
+        });
     }
 };
 

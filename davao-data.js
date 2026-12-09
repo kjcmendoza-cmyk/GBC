@@ -35,10 +35,15 @@ export async function getAppData() {
     if (currentData) return currentData;
     const remoteData = await DbService.getSettings();
     if (remoteData) {
-        currentData = remoteData;
+        currentData = {
+            ...DefaultData,
+            ...remoteData,
+            rates: { ...DefaultData.rates, ...(remoteData.rates || {}) },
+            fleet: { ...DefaultData.fleet, ...(remoteData.fleet || {}) }
+        };
     } else {
         currentData = JSON.parse(JSON.stringify(DefaultData));
-        if(DEMO_MODE) await DbService.saveSettings(currentData);
+        if (DEMO_MODE) await DbService.saveSettings(currentData);
     }
     return currentData;
 }
