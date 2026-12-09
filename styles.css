@@ -1554,15 +1554,15 @@ input:focus, select:focus, textarea:focus {
 
 .fleet-cards-grid {
     display: grid;
-    grid-template-columns: repeat(7, 1fr);
-    gap: 0.5rem;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 0.45rem;
 }
 
 .fleet-day-card {
     background: #FFFFFF;
     border: 1px solid var(--border);
     border-radius: 10px;
-    padding: 0.65rem 0.65rem;
+    padding: 0.58rem 0.5rem;
 }
 
 .fleet-day-card.is-today {
@@ -1704,6 +1704,20 @@ input:focus, select:focus, textarea:focus {
 }
 
 @media (max-width: 560px) {
+    /* ...existing mobile rules... */
+
+    .input-row {
+        gap: 0.5rem;
+    }
+
+    .input-row > label:first-child {
+        width: 105px;
+        font-size: 0.8rem;
+    }
+
+    .input-row input[type="number"] {
+        padding: 0.55rem 0.5rem;
+    }
     .main-header {
         padding: 1.15rem 0.75rem 2.4rem;
     }
