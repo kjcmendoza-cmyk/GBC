@@ -387,7 +387,8 @@ function renderFleetUtilizationStrip(usageOverride = null) {
     const todayStr = getLocalTodayStr();
     const usage = usageOverride || buildFleetUsageMap(cachedOrders, cachedBlockedDates);
 
-    const dayLabels = ['Today', 'Tomorrow'];
+    const truckLabel = maxTrucks === 1 ? 'Truck' : 'Trucks';
+    const backhoeLabel = maxBackhoes === 1 ? 'Backhoe' : 'Backhoes';
     const cards = [];
 
     for (let i = 0; i < 7; i++) {
@@ -396,8 +397,10 @@ function renderFleetUtilizationStrip(usageOverride = null) {
             trucks: 0,
             backhoes: 0,
             fullBlockTruck: false,
-            fullBlockBackhoe: false
+            fullBlockBackhoe: false,
+            notes: {}
         };
+
         const remTrucks = dayData.fullBlockTruck
             ? 0
             : Math.max(0, maxTrucks - dayData.trucks);
@@ -407,38 +410,71 @@ function renderFleetUtilizationStrip(usageOverride = null) {
 
         const [y, m, d] = dateStr.split('-').map(Number);
         const dt = new Date(y, m - 1, d);
-        const shortDate = dt.toLocaleDateString('en-PH', {
-            weekday: 'short',
-            month: 'short',
-            day: 'numeric'
-        });
-        const heading = dayLabels[i] ? `${dayLabels[i]} (${shortDate})` : shortDate;
+        const weekday = dt.toLocaleDateString('en-PH', { weekday: 'short' });
+        const monthDay = dt.toLocaleDateString('en-PH', { month: 'short', day: 'numeric' });
 
-        const isTight = remTrucks === 0 || remBackhoes === 0;
-        const borderColor = isTight ? '#F59E0B' : 'var(--purple-border)';
-        const bgColor = isTight ? '#FFFBEB' : '#FAFAFF';
+        const isToday = i === 0;
+        const isTomorrow = i === 1;
+        const isFull = remTrucks === 0 && remBackhoes === 0;
+        const isTight = !isFull && (remTrucks === 0 || remBackhoes === 0);
+
+        let cardClass = 'fleet-day-card';
+        if (isFull) cardClass += ' is-full';
+        else if (isTight) cardClass += ' is-tight';
+        if (isToday) cardClass += ' is-today';
+
+        const getPillClass = (rem, max) => {
+            if (rem === 0) return 'fleet-pill pill-full';
+            if (rem === 1 && max > 1) return 'fleet-pill pill-low';
+            return 'fleet-pill pill-ok';
+        };
+
+        const dayTagHtml = isToday
+            ? `<span class="fleet-day-tag tag-today">Today</span>`
+            : isTomorrow
+                ? `<span class="fleet-day-tag tag-tomorrow">Tomorrow</span>`
+                : `<span class="fleet-weekday">${escapeHtml(weekday)}</span>`;
+
+        const noteParts = [
+            dayData.notes?.truck ? `Trucks: ${dayData.notes.truck}` : '',
+            dayData.notes?.backhoe ? `Backhoe: ${dayData.notes.backhoe}` : ''
+        ].filter(Boolean);
+        const titleAttr = noteParts.length ? ` title="${escapeHtml(noteParts.join(' | '))}"` : '';
 
         cards.push(`
-            <div style="flex:1; min-width:145px; background:${bgColor}; border:1.5px solid ${borderColor}; border-radius:10px; padding:0.55rem 0.7rem;">
-                <div style="font-size:0.76rem; font-weight:800; color:var(--purple-dark); margin-bottom:0.25rem;">
-                    ${escapeHtml(heading)}
+            <div class="${cardClass}"${titleAttr}>
+                <div class="fleet-card-head">
+                    ${dayTagHtml}
+                    <span class="fleet-date-label">${escapeHtml(monthDay)}</span>
                 </div>
-                <div style="font-size:0.78rem; color:var(--text-dark);">
-                    🚚 <strong>${remTrucks}/${maxTrucks}</strong> Trucks avail
-                </div>
-                <div style="font-size:0.78rem; color:var(--text-dark);">
-                    🚜 <strong>${remBackhoes}/${maxBackhoes}</strong> Backhoes avail
+                <div class="fleet-metric-list">
+                    <div class="fleet-metric-row">
+                        <span class="fleet-metric-name">🚚 ${truckLabel}</span>
+                        <span class="${getPillClass(remTrucks, maxTrucks)}">${remTrucks}/${maxTrucks}</span>
+                    </div>
+                    <div class="fleet-metric-row">
+                        <span class="fleet-metric-name">🚜 ${backhoeLabel}</span>
+                        <span class="${getPillClass(remBackhoes, maxBackhoes)}">${remBackhoes}/${maxBackhoes}</span>
+                    </div>
                 </div>
             </div>
         `);
     }
 
     container.innerHTML = `
-        <div style="background:#FFFFFF; border:1.5px solid var(--purple-border); border-radius:12px; padding:0.75rem 0.85rem;">
-            <strong style="display:block; font-size:0.82rem; color:var(--purple-dark); margin-bottom:0.5rem;">
-                7-Day Fleet Availability
-            </strong>
-            <div style="display:flex; gap:0.5rem; overflow-x:auto; padding-bottom:2px;">
+        <div class="fleet-panel">
+            <div class="fleet-panel-header">
+                <div class="fleet-panel-title">
+                    <strong>7-Day Fleet Availability</strong>
+                    <span>Remaining daily units</span>
+                </div>
+                <div class="fleet-legend">
+                    <span><i class="dot dot-ok"></i>Open</span>
+                    <span><i class="dot dot-tight"></i>Tight</span>
+                    <span><i class="dot dot-full"></i>Full</span>
+                </div>
+            </div>
+            <div class="fleet-cards-grid">
                 ${cards.join('')}
             </div>
         </div>
