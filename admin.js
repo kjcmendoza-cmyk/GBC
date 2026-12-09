@@ -385,14 +385,22 @@ function renderFleetUtilizationStrip(usageOverride = null) {
     const maxTrucks = appData.fleet?.trucks || 4;
     const maxBackhoes = appData.fleet?.backhoes || 2;
     const todayStr = getLocalTodayStr();
+    const tomorrowStr = addDaysToDateStr(todayStr, 1);
     const usage = usageOverride || buildFleetUsageMap(cachedOrders, cachedBlockedDates);
+
+    // Anchor to Monday of the current week (Mon = 0 ... Sun = 6)
+    const [ty, tm, td] = todayStr.split('-').map(Number);
+    const todayObj = new Date(ty, tm - 1, td);
+    const dayOfWeek = todayObj.getDay(); // 0 = Sun, 1 = Mon ... 6 = Sat
+    const diffToMonday = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+    const mondayStr = addDaysToDateStr(todayStr, diffToMonday);
 
     const truckLabel = maxTrucks === 1 ? 'Truck' : 'Trucks';
     const backhoeLabel = maxBackhoes === 1 ? 'Backhoe' : 'Backhoes';
     const cards = [];
 
     for (let i = 0; i < 7; i++) {
-        const dateStr = addDaysToDateStr(todayStr, i);
+        const dateStr = addDaysToDateStr(mondayStr, i);
         const dayData = usage[dateStr] || {
             trucks: 0,
             backhoes: 0,
@@ -413,8 +421,9 @@ function renderFleetUtilizationStrip(usageOverride = null) {
         const weekday = dt.toLocaleDateString('en-PH', { weekday: 'short' });
         const monthDay = dt.toLocaleDateString('en-PH', { month: 'short', day: 'numeric' });
 
-        const isToday = i === 0;
-        const isTomorrow = i === 1;
+        const isPast = dateStr < todayStr;
+        const isToday = dateStr === todayStr;
+        const isTomorrow = dateStr === tomorrowStr;
         const isFull = remTrucks === 0 && remBackhoes === 0;
         const isTight = !isFull && (remTrucks === 0 || remBackhoes === 0);
 
@@ -422,6 +431,7 @@ function renderFleetUtilizationStrip(usageOverride = null) {
         if (isFull) cardClass += ' is-full';
         else if (isTight) cardClass += ' is-tight';
         if (isToday) cardClass += ' is-today';
+        if (isPast) cardClass += ' is-past';
 
         const getPillClass = (rem, max) => {
             if (rem === 0) return 'fleet-pill pill-full';
@@ -466,7 +476,7 @@ function renderFleetUtilizationStrip(usageOverride = null) {
             <div class="fleet-panel-header">
                 <div class="fleet-panel-title">
                     <strong>7-Day Fleet Availability</strong>
-                    <span>Remaining daily units</span>
+                    <span>Current week (Mon – Sun)</span>
                 </div>
                 <div class="fleet-legend">
                     <span><i class="dot dot-ok"></i>Open</span>
