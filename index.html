@@ -391,14 +391,17 @@
             <div id="qr-payment-box" style="margin-top:12px; padding:0.85rem; background:#FAFAFF; border:1.5px solid var(--purple-border); border-radius:10px;">
                 <strong style="display:block; font-size:0.88rem; color:var(--purple-dark); margin-bottom:0.35rem;">Reservation Deposit (GCash / Bank Transfer)</strong>
                 <p class="sub-text" style="margin-bottom:0.6rem; font-size:0.8rem;">Scan or transfer to lock in your slot, then enter your reference number below (optional):</p>
-                <div style="display:flex; gap:0.75rem; align-items:center; flex-wrap:wrap; margin-bottom:0.65rem;">
-                    <img id="gcash-qr-img" src="gcash-qr.png" alt="GCash / Bank QR Code" style="width:110px; height:110px; object-fit:contain; background:#fff; border:1px solid var(--border); border-radius:8px; padding:4px;" onerror="this.style.display='none'">
-                    <div style="font-size:0.82rem; color:var(--text-dark); line-height:1.45;">
-                        <div><strong>GCash / Account Name:</strong> GBC Davao</div>
-                        <div><strong>GCash Number:</strong> 0917 434 7647</div>
-                        <small class="muted-note">Include your Ticket ID in the transfer notes if possible.</small>
-                    </div>
-                </div>
+                <div style="display:flex; flex-direction:column; align-items:center; text-align:center; gap:0.5rem; margin-bottom:0.75rem;">
+    <div onclick="document.getElementById('qr-zoom-modal').style.display='flex'" style="cursor:pointer; display:inline-flex; flex-direction:column; align-items:center; background:#fff; border:1px solid var(--border); border-radius:10px; padding:8px; box-shadow:0 2px 6px rgba(0,0,0,0.06);" title="Tap to enlarge QR">
+        <img id="gcash-qr-img" src="gcash-qr.png" alt="GCash / InstaPay QR Code" style="width:125px; height:125px; object-fit:contain; display:block;" onerror="this.parentElement.style.display='none'">
+        <span style="font-size:0.72rem; font-weight:600; color:var(--primary, #2E1065); margin-top:4px;">🔍 Tap QR to enlarge</span>
+    </div>
+    <div style="font-size:0.82rem; color:var(--text-dark); line-height:1.45;">
+        <div><strong>GCash / Account Name:</strong> L** C. (GBC Davao)</div>
+        <div><strong>GCash Number:</strong> 0993 967 6948</div>
+        <small class="muted-note">Include your Ticket ID in the transfer notes if possible.</small>
+    </div>
+</div>
                 <div style="display:flex; gap:0.45rem;">
                     <input type="text" id="payment-ref-input" placeholder="GCash / Bank Ref # (optional)" style="padding:0.55rem 0.7rem; font-size:0.86rem;">
                     <button type="button" id="btn-save-ref" class="btn btn-purple-outline" style="white-space:nowrap;">Save Ref</button>
@@ -421,5 +424,16 @@
         navigator.serviceWorker.register('sw.js');
     }
 </script>
+<div id="qr-zoom-modal" onclick="this.style.display='none'" style="display:none; position:fixed; inset:0; z-index:9999; background:rgba(15, 23, 42, 0.85); align-items:center; justify-content:center; padding:1.25rem; backdrop-filter:blur(2px);">
+    <div onclick="event.stopPropagation()" style="background:#fff; border-radius:16px; padding:1.25rem; width:100%; max-width:340px; text-align:center; box-shadow:0 20px 40px rgba(0,0,0,0.4);">
+        <div style="font-weight:700; font-size:0.95rem; color:#1e293b; margin-bottom:0.75rem;">Scan via GCash / InstaPay</div>
+        <img src="gcash-qr.png" alt="Enlarged GCash QR Code" style="width:100%; max-width:260px; aspect-ratio:1/1; object-fit:contain; display:block; margin:0 auto 0.75rem; border:1px solid #e2e8f0; border-radius:10px; padding:8px; background:#fff;">
+        <div style="font-size:0.85rem; color:#334155; margin-bottom:0.9rem; line-height:1.4;">
+            <strong>L** C. (GBC Davao)</strong><br>
+            0993 967 6948
+        </div>
+        <button type="button" onclick="document.getElementById('qr-zoom-modal').style.display='none'" style="width:100%; padding:0.65rem; border:none; border-radius:8px; background:#2E1065; color:#fff; font-weight:600; font-size:0.9rem; cursor:pointer;">Close</button>
+    </div>
+</div>
 </body>
 </html>
