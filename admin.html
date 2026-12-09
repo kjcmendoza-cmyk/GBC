@@ -4,7 +4,10 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Admin - GBC Dispatch</title>
-    <link rel="stylesheet" href="styles.css?v=6">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="styles.css?v=7">
     <meta name="theme-color" content="#2E1065">
 </head>
 <body class="admin-body">
@@ -30,49 +33,59 @@
     <!-- Admin Dashboard -->
     <div id="admin-dashboard" style="display:none;">
         <header class="main-header admin-header">
-            <div class="header-container" style="display:flex; justify-content:space-between; align-items:center;">
-                <h1 class="brand-name">GBC <span class="accent-text">DISPATCH</span></h1>
-                <button id="btn-logout" class="btn btn-secondary" style="padding: 0.45rem 0.9rem; font-size:0.82rem;">Logout</button>
+            <div class="header-container admin-header-bar">
+                <div class="admin-brand-group">
+                    <h1 class="brand-name">GBC <span class="accent-text">DISPATCH</span></h1>
+                    <span class="admin-subtitle">Davao Operations &amp; Fleet Control</span>
+                </div>
+                <div class="admin-header-actions">
+                    <button type="button" id="btn-toggle-alerts" class="btn btn-header-ghost">🔕 Alerts: Muted</button>
+                    <button type="button" id="btn-logout" class="btn btn-header-ghost">Logout</button>
+                </div>
             </div>
         </header>
 
         <main class="app-container">
-            <div class="tab-nav admin-tab-nav">
-                <button class="tab-btn active" data-target="admin-orders">Live Orders</button>
-                <button class="tab-btn" data-target="admin-settings">Rates &amp; Fleet</button>
+            <div class="admin-toolbar-top">
+                <div class="tab-nav admin-tab-nav">
+                    <button class="tab-btn active" data-target="admin-orders">Live Orders</button>
+                    <button class="tab-btn" data-target="admin-settings">Rates &amp; Fleet</button>
+                </div>
+                <div class="admin-quick-actions">
+                    <button type="button" class="btn btn-toolbar-card" onclick="document.getElementById('block-date-modal').style.display='flex'">+ Block Date</button>
+                    <button type="button" class="btn btn-toolbar-card is-purple" onclick="exportOrdersCsv()">⬇ Export Sheet</button>
+                </div>
             </div>
 
             <!-- TAB A: Orders -->
             <section id="admin-orders" class="tab-content active">
-                <div class="filters" style="flex-wrap: wrap;">
-                    <select id="status-filter" style="min-width: 130px;">
+                <div class="filters-bar">
+                    <input type="text" id="order-search" placeholder="Search ticket, customer, barangay, ref...">
+                    <select id="status-filter">
                         <option value="All">All Statuses</option>
                         <option value="pending">Pending</option>
                         <option value="confirmed">Confirmed</option>
                         <option value="completed">Completed</option>
                         <option value="cancelled">Cancelled</option>
                     </select>
-                    <select id="ref-filter" style="min-width: 140px;">
-    <option value="all">All Refs</option>
-    <option value="has-ref">Has Ref</option>
-    <option value="no-ref">No Ref Yet</option>
-</select>
-                    <select id="date-filter" style="min-width: 130px;">
+                    <select id="ref-filter">
+                        <option value="all">All Payment Refs</option>
+                        <option value="has-ref">Has Ref</option>
+                        <option value="no-ref">No Ref Yet</option>
+                    </select>
+                    <select id="date-filter">
                         <option value="all">All Dates</option>
                         <option value="today">Today</option>
                         <option value="tomorrow">Tomorrow</option>
                         <option value="upcoming">Upcoming</option>
                     </select>
-                    <input type="text" id="order-search" placeholder="Search ticket, name, brgy..." style="flex: 2; min-width: 170px;">
-                    <button type="button" class="btn btn-secondary" onclick="document.getElementById('block-date-modal').style.display='flex'">+ Block Date</button>
-<button type="button" id="btn-toggle-alerts" class="btn btn-secondary">🔔 Alerts: Off</button>
-</div>
+                </div>
 
-                <!-- Active Blocked Dates Strip -->
+                <!-- KPI Cards, Fleet Strip & Active Blocked Dates -->
                 <div id="revenue-load-summary" style="margin-bottom: 1rem;"></div>
                 <div id="fleet-utilization-strip" style="margin-bottom: 1rem;"></div>
                 <div id="blocked-dates-list" style="margin-bottom: 1rem;"></div>
-                
+
                 <div id="orders-list" class="orders-grid">
                     <!-- Orders injected here -->
                 </div>
@@ -118,14 +131,14 @@
 
                     <h3 style="font-size: 1rem; margin: 0.5rem 0; color: var(--purple-dark);">Materials (Price per Load)</h3>
                     <div id="materials-settings"></div>
-                    
+
                     <button type="submit" class="btn btn-primary btn-block" style="margin-top: 1rem;">Save All Settings</button>
                 </form>
             </section>
         </main>
     </div>
-    
-        <!-- Manual Block Modal -->
+
+    <!-- Manual Block Modal -->
     <div id="block-date-modal" class="modal">
         <div class="modal-content">
             <span class="close" onclick="closeModal('block-date-modal')">&times;</span>
@@ -157,7 +170,8 @@
             </form>
         </div>
     </div>
-<!-- Edit Quote Modal -->
+
+    <!-- Edit Quote Modal -->
     <div id="edit-quote-modal" class="modal">
         <div class="modal-content">
             <span class="close" onclick="closeModal('edit-quote-modal')">&times;</span>

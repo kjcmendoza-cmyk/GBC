@@ -437,8 +437,8 @@ function renderFleetUtilizationStrip(usageOverride = null) {
         const dayTagHtml = isToday
             ? `<span class="fleet-day-tag tag-today">Today</span>`
             : isTomorrow
-                ? `<span class="fleet-day-tag tag-tomorrow">Tomorrow</span>`
-                : `<span class="fleet-weekday">${escapeHtml(weekday)}</span>`;
+                ? `<span class="fleet-day-tag tag-tomorrow">Tmrw</span>`
+                : '';
 
         const noteParts = [
             dayData.notes?.truck ? `Trucks: ${dayData.notes.truck}` : '',
@@ -449,7 +449,10 @@ function renderFleetUtilizationStrip(usageOverride = null) {
         cards.push(`
             <div class="${cardClass}"${titleAttr}>
                 <div class="fleet-card-head">
-                    ${dayTagHtml}
+                    <div class="fleet-day-left">
+                        <span class="fleet-weekday">${escapeHtml(weekday)}</span>
+                        ${dayTagHtml}
+                    </div>
                     <span class="fleet-date-label">${escapeHtml(monthDay)}</span>
                 </div>
                 <div class="fleet-metric-list">
@@ -542,22 +545,22 @@ function renderRevenueSummary(sourceOrders = cachedOrders) {
     });
 
     container.innerHTML = `
-        <div class="kpi-strip">
-            <div class="kpi-cards">
-                <div class="kpi-card is-emerald">
-                    <div class="kpi-card-label">Confirmed + Completed</div>
-                    <div class="kpi-card-value">${escapeHtml(formatPeso(realizedRevenue))}</div>
-                </div>
-                <div class="kpi-card is-amber">
-                    <div class="kpi-card-label">Pending Pipeline</div>
-                    <div class="kpi-card-value">${escapeHtml(formatPeso(pendingPipeline))}</div>
-                </div>
-                <div class="kpi-card">
-                    <div class="kpi-card-label">Loads / Rental Days</div>
-                    <div class="kpi-card-value">${activeLoadsOrDays}</div>
-                </div>
+        <div class="kpi-grid">
+            <div class="kpi-card is-emerald">
+                <div class="kpi-card-label">Confirmed + Completed</div>
+                <div class="kpi-card-value">${escapeHtml(formatPeso(realizedRevenue))}</div>
+                <div class="kpi-card-sub">Realized dispatch revenue</div>
             </div>
-            <button type="button" class="btn btn-purple-outline" onclick="exportOrdersCsv()">⬇ Export Styled Sheet</button>
+            <div class="kpi-card is-amber">
+                <div class="kpi-card-label">Pending Pipeline</div>
+                <div class="kpi-card-value">${escapeHtml(formatPeso(pendingPipeline))}</div>
+                <div class="kpi-card-sub">Awaiting confirmation</div>
+            </div>
+            <div class="kpi-card">
+                <div class="kpi-card-label">Loads / Rental Days</div>
+                <div class="kpi-card-value">${activeLoadsOrDays}</div>
+                <div class="kpi-card-sub">Active truck &amp; backhoe units</div>
+            </div>
         </div>
     `;
 }
