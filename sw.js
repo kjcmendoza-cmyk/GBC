@@ -1,9 +1,10 @@
-const CACHE_NAME = 'gbc-davao-v43';
+const CACHE_NAME = 'gbc-davao-v45';
 const ASSETS = [
   './',
   './index.html',
   './admin.html',
-  './styles.css?v=13',
+  './styles.css?v=14',
+  './gbc-logo.jpg',
   './app.js',
   './admin.js',
   './davao-data.js',
@@ -19,12 +20,12 @@ const ASSETS = [
 self.addEventListener('install', event => {
   self.skipWaiting();
   event.waitUntil(
-    caches.open(CACHE_NAME).then(cache =>
-      Promise.all(
-        ASSETS.map(url => cache.add(new Request(url, { cache: 'reload' })))
-      )
+  caches.open(CACHE_NAME).then(cache =>
+    Promise.allSettled(
+      ASSETS.map(url => cache.add(new Request(url, { cache: 'reload' })))
     )
-  );
+  )
+);
 });
 
 self.addEventListener('activate', event => {

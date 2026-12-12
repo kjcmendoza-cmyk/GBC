@@ -165,17 +165,18 @@ document.addEventListener('DOMContentLoaded', async () => {
     initReceiptActions();
     initMap();
     recalculateAll();
-
     await loadLiveAppData();
 });
 
 async function loadLiveAppData() {
     try {
-        const [appData, blocked, avail] = await Promise.all([
+        const [appDataRes, availRes] = await Promise.allSettled([
             getAppData(),
-            DbService.getBlockedDates(),
             DbService.getAvailability()
         ]);
+
+        const appData = appDataRes.status === 'fulfilled' ? appDataRes.value : null;
+        const avail = availRes.status === 'fulfilled' ? availRes.value : null;
 
         if (appData) {
             state.barangays = Array.isArray(appData.barangays) ? appData.barangays : state.barangays;
@@ -184,7 +185,6 @@ async function loadLiveAppData() {
             state.fleet = { ...DefaultData.fleet, ...(appData.fleet || {}) };
         }
 
-        state.blockedDates = Array.isArray(blocked) ? blocked : [];
         state.availability = avail || {};
 
         const rentalRateEl = document.getElementById('rental-rate');
@@ -473,6 +473,7 @@ function renderMaterials() {
             }
             renderMaterials();
             recalculateAll();
+            checkDateAvailabilityWarning();
         });
 
         grid.appendChild(card);
@@ -1115,7 +1116,7 @@ function initMap() {
     const mapEl = document.getElementById('davao-map');
     if (!mapEl || typeof L === 'undefined') return;
 
-    const davaoCenter = [7.1907, 125.4553];
+    const davaoCenter = [7.0950, 125.5950]; // Central Davao City (Poblacion / Talomo / Buhangin)
     mapInstance = L.map('davao-map').setView(davaoCenter, 12);
 
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
@@ -1772,8 +1773,8 @@ function downloadQuotePng(t) {
     ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(0, 0, width, height);
 
-    // Top Obsidian Header
-    ctx.fillStyle = '#0E1116';
+    // Top Royal Navy Header
+    ctx.fillStyle = '#1E3577';
     ctx.fillRect(0, 0, width, 128);
 
     ctx.fillStyle = '#F59E0B';

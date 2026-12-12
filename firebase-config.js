@@ -279,21 +279,23 @@ async updateOrderDetails(id, newQty, newTotal, newMaterial = null, newDate = nul
         const totalAmount = Number.isFinite(parsedAmount) ? parsedAmount : 0;
 
         if (DEMO_MODE) {
-            const orders = JSON.parse(localStorage.getItem('gbc_orders') || '[]');
-            const avail = JSON.parse(localStorage.getItem('gbc_availability') || '{}');
-            const idx = orders.findIndex(o => o.id === id);
-            if (idx > -1 && orders[idx].details) {
-                const oldSlots = getOrderSlotRequests(orders[idx]);
-                if (orders[idx].type === 'rental') {
-                    orders[idx].details.days = newQty;
-                } else {
-                    orders[idx].details.qty = newQty;
-                    orders[idx].truckUnits = newQty;
-                }
-                orders[idx].details.total = newTotal;
-                orders[idx].totalAmount = totalAmount;
-                if (newMaterial !== null) orders[idx].details.material = newMaterial;
-                if (newDate) orders[idx].details.date = newDate;
+    const orders = JSON.parse(localStorage.getItem('gbc_orders') || '[]');
+    const avail = JSON.parse(localStorage.getItem('gbc_availability') || '{}');
+    const demoSettings = JSON.parse(localStorage.getItem('gbc_settings') || '{}');
+    const maxTrucks = Number(demoSettings?.fleet?.trucks) || 4;
+    const idx = orders.findIndex(o => o.id === id);
+    if (idx > -1 && orders[idx].details) {
+      const oldSlots = getOrderSlotRequests(orders[idx]);
+      if (orders[idx].type === 'rental') {
+        orders[idx].details.days = newQty;
+      } else {
+            orders[idx].details.qty = newQty;
+            orders[idx].truckUnits = Math.min(newQty, maxTrucks);
+        }
+        orders[idx].details.total = newTotal;
+        orders[idx].totalAmount = totalAmount;
+        if (newMaterial !== null) orders[idx].details.material = newMaterial;
+        if (newDate) orders[idx].details.date = newDate;
                 const newSlots = getOrderSlotRequests(orders[idx]);
                 Object.assign(avail, buildUpdatedAvailabilityDates(avail, oldSlots, newSlots));
             }
@@ -304,22 +306,26 @@ async updateOrderDetails(id, newQty, newTotal, newMaterial = null, newDate = nul
 
         const bookingRef = doc(db, "bookings", id);
         const availRef = doc(db, "settings", "availability");
+        const globalRef = doc(db, "settings", "global");
 
         await runTransaction(db, async (tx) => {
-            const [bookingSnap, availSnap] = await Promise.all([
+            const [bookingSnap, availSnap, globalSnap] = await Promise.all([
                 tx.get(bookingRef),
-                tx.get(availRef)
+                tx.get(availRef),
+                tx.get(globalRef)
             ]);
             if (!bookingSnap.exists()) throw new Error("Booking not found.");
 
             const existingOrder = bookingSnap.data();
             const currentAvail = availSnap.exists() ? availSnap.data() : {};
+            const maxTrucks = (globalSnap.exists() && Number(globalSnap.data()?.fleet?.trucks)) || 4;
+            const cappedTruckUnits = Math.min(newQty, maxTrucks);
 
             const isRental = existingOrder.type === 'rental';
             const qtyField = isRental ? 'days' : 'qty';
             const updatedOrder = {
                 ...existingOrder,
-                ...(isRental ? {} : { truckUnits: newQty }),
+                ...(isRental ? {} : { truckUnits: cappedTruckUnits }),
                 details: {
                     ...(existingOrder.details || {}),
                     [qtyField]: newQty,
@@ -337,7 +343,7 @@ async updateOrderDetails(id, newQty, newTotal, newMaterial = null, newDate = nul
                 [`details.${qtyField}`]: newQty,
                 "details.total": newTotal,
                 totalAmount,
-                ...(isRental ? {} : { truckUnits: newQty })
+                ...(isRental ? {} : { truckUnits: cappedTruckUnits })
             };
             if (newMaterial !== null) bookingUpdates["details.material"] = newMaterial;
             if (newDate) bookingUpdates["details.date"] = newDate;
@@ -347,7 +353,7 @@ async updateOrderDetails(id, newQty, newTotal, newMaterial = null, newDate = nul
                 tx.set(availRef, dateUpdates, { merge: true });
             }
         });
-    },
+        },
 subscribeOrders(callback, onError, maxResults = 100) {
         if (DEMO_MODE) {
             callback(JSON.parse(localStorage.getItem('gbc_orders') || '[]'));

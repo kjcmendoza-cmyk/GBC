@@ -1,18 +1,18 @@
 :root {
-    /* Architectural Heavy Logistics Palette */
-    --obsidian-950: #0E1116;     /* Primary Obsidian Anchor */
-    --obsidian-900: #161B22;     /* Elevated Dark Slate */
-    --obsidian-800: #1E293B;     /* Secondary Dark Surface */
+    /* GBC Brand Royal Navy + Heavy Logistics Palette */
+    --obsidian-950: #16285C;     /* Deep Navy Anchor */
+    --obsidian-900: #1E3577;     /* Exact GBC Logo Royal Navy */
+    --obsidian-800: #274496;     /* Elevated Royal Blue */
 
-    --amber-bright: #F59E0B;     /* Construction Safety Amber (Dark Bg Highlight) */
-    --amber-main: #D97706;       /* Rich Ochre (Borders, Active Indicators, Focus) */
-    --amber-dark: #B45309;       /* Deep Ochre (High-Contrast Text on Light Tint) */
-    --amber-soft: #FFFBEB;       /* Warm Soft Amber Tint */
+    --amber-bright: #F59E0B;     /* High-Contrast Gold/Amber Accent */
+    --amber-main: #D97706;       /* Active Borders & Focus Rings */
+    --amber-dark: #B45309;       /* High-Contrast Text on Light Tint */
+    --amber-soft: #FFFBEB;       /* Soft Warm Tint */
     --amber-border: #FDE68A;
 
-    /* Compatibility Aliases for Shared Admin & JS Inline Tokens */
-    --purple-dark: #0E1116;
-    --purple-mid: #161B22;
+    /* Compatibility Aliases */
+    --purple-dark: #16285C;
+    --purple-mid: #1E3577;
     --purple-main: #B45309;
     --purple-soft: #FFFBEB;
     --purple-border: #FDE68A;
@@ -125,9 +125,8 @@ h1, h2, h3, .brand-name {
     width: 56px;
     height: 56px;
     border-radius: 15px;
-    background: rgba(245, 158, 11, 0.12);
-    border: 1px solid rgba(245, 158, 11, 0.35);
-    color: var(--amber-bright);
+    background: var(--obsidian-900);
+    border: 1.5px solid rgba(245, 158, 11, 0.42);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -141,8 +140,14 @@ h1, h2, h3, .brand-name {
 .brand-emblem img {
     width: 100%;
     height: 100%;
-    object-fit: contain;
+    object-fit: cover;
     display: block;
+}
+
+.admin-header .brand-emblem {
+    width: 46px;
+    height: 46px;
+    border-radius: 12px;
 }
 
 .brand-hero-text {
