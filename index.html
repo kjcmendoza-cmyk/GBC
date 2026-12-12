@@ -9,7 +9,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-    <link rel="stylesheet" href="styles.css?v=6">
+    <link rel="stylesheet" href="styles.css?v=8">
     <link rel="manifest" href="manifest.json">
     <meta name="theme-color" content="#2E1065">
     <!-- LocalBusiness Schema -->
@@ -37,25 +37,19 @@
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
                 <span>Serving All Davao City Barangays</span>
             </div>
-            <h1 class="brand-name">GBC <span class="accent-text">DAVAO</span></h1>
-            <p class="tagline">Aggregates Supply • Debris Hauling • Mini Backhoe</p>
-            
+
+            <div class="brand-hero-row">
+                <img src="https://raw.githubusercontent.com/kjcmendoza-cmyk/GBC/refs/heads/main/GBC-LOGO_B.png" alt="GBC Davao Logo" class="brand-logo-badge">
+                <div class="brand-hero-text">
+                    <h1 class="brand-name">GBC <span class="accent-text">DAVAO</span></h1>
+                    <p class="tagline">Aggregates Supply • Debris Hauling • Mini Backhoe</p>
+                </div>
+            </div>
+
             <div class="contact-bar">
-                <a href="tel:+639174347647" class="contact-chip">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
-                    <span>0917 434 7647</span>
-                </a>
-                <a href="tel:+639939676948" class="contact-chip">
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
-    <span>0993 967 6948</span>
-</a>
-                <span class="contact-chip">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
-                    <span>Purok 8, Waan, Davao City</span>
-                </span>
-                <a href="mailto:gbcsandandgravelsupply@gmail.com" class="contact-chip">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>
-                    <span>gbcsandandgravelsupply@gmail.com</span>
+                <a href="tel:+639174347647" class="contact-chip primary-cta-chip">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+                    <span>Call Dispatch: 0917 434 7647</span>
                 </a>
             </div>
 
@@ -148,13 +142,10 @@
                     </small>
                 </div>
             </details>
-
-            <hr class="step-divider">
-
-            <div class="step-heading">
-                <span class="step-label"><span class="step-num">2</span> Delivery Location &amp; Schedule</span>
-            </div>
-
+<hr class="step-divider">
+<div class="step-heading">
+    <span class="step-label"><span class="step-num">2</span> Delivery Location &amp; Schedule</span>
+</div>
             <div class="map-slot">
     <div id="map-picker-wrapper" class="map-picker-card">
         <div class="map-header">
@@ -182,6 +173,11 @@
                     <input type="date" id="supply-date">
                 </div>
             </div>
+<hr class="step-divider">
+
+            <div class="step-heading">
+                <span class="step-label"><span class="step-num">3</span> Transparent Price Breakdown</span>
+            </div>
 
             <div class="price-summary">
                 <div class="summary-row"><span>Material Cost</span> <span id="supply-mat-cost">₱0.00</span></div>
@@ -199,6 +195,10 @@
                 <span class="badge-purple">Fast Site Clearing</span>
             </div>
             <p class="sub-text">Book a dump truck for construction debris, yard waste, or household junk removal.</p>
+
+            <div class="step-heading">
+                <span class="step-label"><span class="step-num">1</span> Waste Type &amp; Loads</span>
+            </div>
 
             <div class="form-group">
                 <label for="hauling-type">Waste Category</label>
@@ -243,7 +243,15 @@
                 </div>
                 <div id="photo-preview" class="photo-preview-grid"></div>
             </div>
-<div class="map-slot"></div>
+
+            <hr class="step-divider">
+
+            <div class="step-heading">
+                <span class="step-label"><span class="step-num">2</span> Pickup Location &amp; Schedule</span>
+            </div>
+
+            <div class="map-slot"></div>
+
             <div class="form-grid-2">
                 <div class="form-group">
                     <label for="hauling-brgy">Pickup Barangay</label>
@@ -254,6 +262,12 @@
                     <label for="hauling-date">Preferred Pickup Date</label>
                     <input type="date" id="hauling-date">
                 </div>
+            </div>
+
+            <hr class="step-divider">
+
+            <div class="step-heading">
+                <span class="step-label"><span class="step-num">3</span> Transparent Price Breakdown</span>
             </div>
 
             <div class="price-summary">
@@ -272,6 +286,7 @@
                 <h2>Equipment Rentals</h2>
                 <span class="badge-green">Operator Included</span>
             </div>
+            <p class="sub-text">Reserve our compact excavator for residential digs, trenching, or lot clearing.</p>
 
             <div class="featured-card">
                 <div class="featured-top">
@@ -285,22 +300,19 @@
                     <span>Concrete-Safe Rubber Tracks</span>
                 </div>
             </div>
-<div class="map-slot"></div>
-            <div class="form-grid-2">
-                <div class="form-group">
-                    <label for="rental-job">Job Type</label>
-                    <select id="rental-job">
-                        <option value="Foundation">Foundation / Septic Digging</option>
-                        <option value="Lot Clearing">Lot Clearing &amp; Leveling</option>
-                        <option value="Trenching">Drainage / Utility Trenching</option>
-                        <option value="Demolition">Demolition &amp; Site Prep</option>
-                    </select>
-                </div>
 
-                <div class="form-group">
-                    <label for="rental-date">Start Date</label>
-                    <input type="date" id="rental-date">
-                </div>
+            <div class="step-heading">
+                <span class="step-label"><span class="step-num">1</span> Job Type &amp; Rental Duration</span>
+            </div>
+
+            <div class="form-group">
+                <label for="rental-job">Job Type</label>
+                <select id="rental-job">
+                    <option value="Foundation">Foundation / Septic Digging</option>
+                    <option value="Lot Clearing">Lot Clearing &amp; Leveling</option>
+                    <option value="Trenching">Drainage / Utility Trenching</option>
+                    <option value="Demolition">Demolition &amp; Site Prep</option>
+                </select>
             </div>
 
             <div class="form-card stepper-group">
@@ -337,9 +349,30 @@
                 </div>
             </div>
 
-            <div class="form-group">
-                <label for="rental-brgy">Mobilization Barangay</label>
-                <select id="rental-brgy" class="brgy-select"></select>
+            <hr class="step-divider">
+
+            <div class="step-heading">
+                <span class="step-label"><span class="step-num">2</span> Site Location &amp; Start Date</span>
+            </div>
+
+            <div class="map-slot"></div>
+
+            <div class="form-grid-2">
+                <div class="form-group">
+                    <label for="rental-brgy">Mobilization Barangay</label>
+                    <select id="rental-brgy" class="brgy-select"></select>
+                </div>
+
+                <div class="form-group">
+                    <label for="rental-date">Start Date</label>
+                    <input type="date" id="rental-date">
+                </div>
+            </div>
+
+            <hr class="step-divider">
+
+            <div class="step-heading">
+                <span class="step-label"><span class="step-num">3</span> Transparent Price Breakdown</span>
             </div>
 
             <div class="price-summary">
@@ -351,8 +384,31 @@
 
             <button class="btn btn-primary btn-block" onclick="prepareCheckout('rental')">Continue to Checkout →</button>
         </section>
-    </main>
 
+    </main>
+<footer class="site-footer">
+        <div class="footer-container">
+            <strong class="footer-title">GBC Sand, Gravel Supply &amp; Hauling Davao</strong>
+            <p class="footer-address">Purok 8, Waan, Davao City</p>
+            <div class="footer-links">
+                <a href="tel:+639174347647">0917 434 7647</a>
+                <span>•</span>
+                <a href="tel:+639939676948">0993 967 6948</a>
+                <span>•</span>
+                <a href="mailto:gbcsandandgravelsupply@gmail.com">gbcsandandgravelsupply@gmail.com</a>
+            </div>
+        </div>
+    </footer>
+    <!-- Non-Blocking Toast Notification -->
+    <div id="app-toast" class="app-toast" role="status" aria-live="polite"></div>
+    <!-- Sticky Mobile Checkout Bar -->
+    <div id="mobile-checkout-bar" class="mobile-checkout-bar" role="region" aria-label="Order summary">
+        <div class="mobile-bar-info">
+            <span id="mobile-bar-total" class="mobile-bar-total">₱0</span>
+            <span id="mobile-bar-meta" class="mobile-bar-meta">0 loads selected</span>
+        </div>
+        <button type="button" id="mobile-checkout-btn" class="btn btn-primary mobile-bar-btn">Checkout →</button>
+    </div>
     <!-- Checkout Modal -->
     <div id="checkout-modal" class="modal">
         <div class="modal-content">
@@ -387,7 +443,7 @@
             <div class="ticket-badge">✓ TICKET READY</div>
             <h2 style="color: var(--purple-dark);">Booking Created!</h2>
             <p>Ticket ID: <strong id="receipt-ticket" style="color: var(--purple-main);"></strong></p>
-            <div class="receipt-box" id="receipt-summary"></div>
+            <div id="receipt-summary" class="receipt-ticket-card"></div>
             <div id="qr-payment-box" style="margin-top:12px; padding:0.85rem; background:#FAFAFF; border:1.5px solid var(--purple-border); border-radius:10px;">
                 <strong style="display:block; font-size:0.88rem; color:var(--purple-dark); margin-bottom:0.35rem;">Reservation Deposit (GCash / Bank Transfer)</strong>
                 <p class="sub-text" style="margin-bottom:0.6rem; font-size:0.8rem;">Scan or transfer to lock in your slot, then enter your reference number below (optional):</p>

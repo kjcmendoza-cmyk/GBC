@@ -13,9 +13,30 @@ export const DefaultData = {
         { name: "Waan (HQ / Free)", fee: 0 }
     ],
     materials: [
-        { id: "sand", name: "Washed Sand", price: 1500, inStock: true },
-        { id: "gravel", name: "Crushed Gravel", price: 1800, inStock: true },
-        { id: "escombro", name: "Filling (Escombro)", price: 1200, inStock: true }
+        {
+            id: "sand",
+            name: "Washed Sand",
+            price: 1500,
+            inStock: true,
+            desc: "Plastering, masonry & concrete mix",
+            swatch: "sand"
+        },
+        {
+            id: "gravel",
+            name: "Crushed Gravel",
+            price: 1800,
+            inStock: true,
+            desc: "3/4\" crushed stone for slabs & footings",
+            swatch: "gravel"
+        },
+        {
+            id: "escombro",
+            name: "Filling (Escombro)",
+            price: 1200,
+            inStock: true,
+            desc: "Lot backfill, grading & road sub-base",
+            swatch: "escombro"
+        }
     ],
     rates: {
         haulingBase: 1500,

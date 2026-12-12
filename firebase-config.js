@@ -180,6 +180,25 @@ const cleanTicketId = String(ticketId || '').trim();
         }
         return statusMap;
     },
+    subscribeTicketStatuses(callback, maxResults = 50) {
+        if (DEMO_MODE) return () => {};
+        const q = query(
+            collection(db, "ticket_status"),
+            orderBy("paymentRefUpdatedAt", "desc"),
+            limit(maxResults)
+        );
+        return onSnapshot(
+            q,
+            (snapshot) => {
+                const updates = {};
+                snapshot.docs.forEach(d => {
+                    updates[d.id] = d.data();
+                });
+                callback(updates);
+            },
+            () => {}
+        );
+    },
     async saveOrder(orderData) {
         if (DEMO_MODE) {
             const orders = JSON.parse(localStorage.getItem('gbc_orders') || '[]');
@@ -350,6 +369,17 @@ subscribeOrders(callback, onError, maxResults = 100) {
             return;
         }
         await setDoc(doc(db, "settings", "availability"), availabilityMap);
+    },
+    subscribeAvailability(callback) {
+        if (DEMO_MODE) {
+            callback(JSON.parse(localStorage.getItem('gbc_availability') || '{}'));
+            return () => {};
+        }
+        return onSnapshot(
+            doc(db, "settings", "availability"),
+            (snap) => callback(snap.exists() ? snap.data() : {}),
+            () => {}
+        );
     },
     async getOrders(statusFilter = "All") {
         if (DEMO_MODE) {

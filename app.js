@@ -206,7 +206,7 @@ function initMapPicker() {
 
     document.getElementById('btn-use-gps').addEventListener('click', () => {
         if (!navigator.geolocation) {
-            alert("Geolocation is not supported by your browser.");
+            showToast("Geolocation is not supported by your browser.");
             return;
         }
         const label = document.getElementById('map-pinned-label');
@@ -590,18 +590,37 @@ function attachListeners() {
                 slot.appendChild(mapWrapper);
                 setTimeout(() => map.invalidateSize(), 50);
             }
+
+            updateMobileCheckoutBar();
         });
     });
 
-    // Material Per-Card Steppers
+    document.getElementById('mobile-checkout-btn')?.addEventListener('click', () => {
+        const activeTarget = document.querySelector('.tab-btn.active')?.dataset.target || 'tab-supply';
+        const tabKey = activeTarget.replace('tab-', '');
+        prepareCheckout(tabKey);
+    });
+
+    // Material Per-Card Steppers & Full-Card Tap (0 -> 1)
     document.getElementById('material-list').addEventListener('click', (e) => {
         const minusBtn = e.target.closest('.mat-step-minus');
         const plusBtn = e.target.closest('.mat-step-plus');
-        if (!minusBtn && !plusBtn) return;
+        const card = e.target.closest('.mat-card');
+        if (!card) return;
 
-        const id = (minusBtn || plusBtn).dataset.id;
+        const id = (minusBtn || plusBtn || card).dataset.id;
         const current = state.materialQtys[id] || 0;
-        state.materialQtys[id] = minusBtn ? Math.max(0, current - 1) : current + 1;
+
+        if (minusBtn) {
+            state.materialQtys[id] = Math.max(0, current - 1);
+        } else if (plusBtn) {
+            state.materialQtys[id] = current + 1;
+        } else if (current === 0) {
+            // Tapping anywhere on an unselected card adds 1 load
+            state.materialQtys[id] = 1;
+        } else {
+            return;
+        }
 
         renderMaterialCards();
         calcSupply();
@@ -695,7 +714,7 @@ document.getElementById('rental-hauling').addEventListener('change', (e) => {
     document.getElementById('btn-apply-calc').addEventListener('click', () => {
     const result = runVolumeCalc();
     if (!result || result.totalVol <= 0) {
-        alert("Please enter valid dimensions in at least one section first.");
+        showToast("Please enter valid dimensions in at least one section first.");
         return;
     }
 
@@ -748,17 +767,31 @@ function toMeters(val, unit) {
     return val;
 }
 
+const MATERIAL_META_FALLBACK = {
+    sand: { desc: 'Plastering, masonry & concrete mix', swatch: 'sand' },
+    gravel: { desc: '3/4" crushed stone for slabs & footings', swatch: 'gravel' },
+    escombro: { desc: 'Lot backfill, grading & road sub-base', swatch: 'escombro' }
+};
+
 function renderMaterialCards() {
     const matGrid = document.getElementById('material-list');
     const availableMaterials = appData.materials.filter(m => m.inStock);
 
     matGrid.innerHTML = availableMaterials.map(m => {
         const qty = state.materialQtys[m.id] || 0;
+        const fallback = MATERIAL_META_FALLBACK[m.id] || { desc: 'Delivered per ~3.0 cu.m. dump truck load', swatch: 'sand' };
+        const desc = m.desc || fallback.desc;
+        const swatch = m.swatch || fallback.swatch;
+
         return `
-            <div class="mat-card ${qty > 0 ? 'selected' : ''}" data-id="${m.id}">
-                <div class="mat-card-top">
-                    <h4>${m.name}</h4>
-                    <p>₱${m.price.toLocaleString()}/load</p>
+            <div class="mat-card ${qty > 0 ? 'selected' : ''}" data-id="${m.id}" role="button" tabindex="0" aria-label="${m.name}, ₱${m.price.toLocaleString()} per load">
+                <div class="mat-card-header">
+                    <span class="mat-swatch swatch-${swatch}" aria-hidden="true"></span>
+                    <div class="mat-card-top">
+                        <h4>${m.name}</h4>
+                        <span class="mat-desc">${desc}</span>
+                        <p>₱${m.price.toLocaleString()}<small>/load</small></p>
+                    </div>
                 </div>
                 <div class="mat-card-stepper">
                     <button type="button" class="mat-step-minus" data-id="${m.id}" aria-label="Decrease ${m.name}">−</button>
@@ -909,6 +942,7 @@ function calcSupply() {
         ? `₱${delFee.toLocaleString()} (₱${unitDelFee.toLocaleString()} × ${totalLoads})`
         : `₱${delFee.toLocaleString()}`;
     document.getElementById('supply-total').innerText = `₱${total.toLocaleString()}`;
+    updateMobileCheckoutBar();
     document.getElementById('supply-vol-estimate').innerText = totalLoads > 0
         ? `${totalLoads} Load${totalLoads > 1 ? 's' : ''} (~${(totalLoads * 2.8).toFixed(1)} – ${(totalLoads * 3.0).toFixed(1)} cu.m.)`
         : '0 Loads selected';
@@ -929,6 +963,7 @@ function calcHauling() {
         ? `₱${locFee.toLocaleString()} (₱${unitLocFee.toLocaleString()} × ${qty})`
         : `₱${locFee.toLocaleString()}`;
     document.getElementById('hauling-total').innerText = `₱${total.toLocaleString()}`;
+    updateMobileCheckoutBar();
 }
 
 function calcRental() {
@@ -944,17 +979,122 @@ function calcRental() {
     document.getElementById('rental-mob').innerText = `₱${mobFee.toLocaleString()}`;
     document.getElementById('rental-haul-fee').innerText = `₱${haulFee.toLocaleString()}`;
     document.getElementById('rental-total').innerText = `₱${total.toLocaleString()}`;
+    updateMobileCheckoutBar();
 }
 
+function updateMobileCheckoutBar() {
+    const barTotal = document.getElementById('mobile-bar-total');
+    const barMeta = document.getElementById('mobile-bar-meta');
+    if (!barTotal || !barMeta) return;
+
+    const activeTarget = document.querySelector('.tab-btn.active')?.dataset.target || 'tab-supply';
+
+    if (activeTarget === 'tab-supply') {
+        const totalLoads = getSelectedMaterials().reduce((sum, item) => sum + item.qty, 0);
+        barTotal.innerText = document.getElementById('supply-total').innerText;
+        barMeta.innerText = totalLoads > 0
+            ? `${totalLoads} load${totalLoads > 1 ? 's' : ''} • Sand & Gravel`
+            : 'Select a material';
+    } else if (activeTarget === 'tab-hauling') {
+        const loads = parseInt(document.getElementById('hauling-qty').value, 10) || 1;
+        barTotal.innerText = document.getElementById('hauling-total').innerText;
+        barMeta.innerText = `${loads} load${loads > 1 ? 's' : ''} • Debris Hauling`;
+    } else if (activeTarget === 'tab-rental') {
+        const days = parseInt(document.getElementById('rental-qty').value, 10) || 1;
+        barTotal.innerText = document.getElementById('rental-total').innerText;
+        barMeta.innerText = `${days} day${days > 1 ? 's' : ''} • PC30 Backhoe`;
+    }
+}
+function renderReceiptCard(summaryText) {
+    const container = document.getElementById('receipt-summary');
+    if (!container) return;
+
+    const lines = String(summaryText || '').split('\n').map(l => l.trim()).filter(Boolean);
+    const metaRows = [];
+    const itemRows = [];
+    let totalAmount = '';
+    let paymentRef = '';
+
+    for (const rawLine of lines) {
+        const line = rawLine.replace(/^\*+|\*+$/g, '').trim();
+        if (!line || line === 'ORDER DETAILS:' || line.startsWith('📍 Map Pin:')) continue;
+        if (line.startsWith('Payment Ref:')) {
+            paymentRef = line.replace('Payment Ref:', '').trim();
+        } else if (/^Total/i.test(line) && line.includes(':')) {
+            totalAmount = line.split(':').slice(1).join(':').trim();
+        } else if (line.startsWith('-') || line.startsWith('•')) {
+            const clean = line.replace(/^[-•]\s*/, '');
+            const idx = clean.lastIndexOf(':');
+            if (idx > -1) {
+                itemRows.push({ label: clean.slice(0, idx).trim(), amount: clean.slice(idx + 1).trim() });
+            } else {
+                itemRows.push({ label: clean, amount: '' });
+            }
+        } else if (line.includes(':') && !line.startsWith('http')) {
+            const idx = line.indexOf(':');
+            const key = line.slice(0, idx).trim();
+            const val = line.slice(idx + 1).trim();
+            if (val && !/ticket|ref/i.test(key)) {
+                metaRows.push({ key, val });
+            }
+        }
+    }
+
+    container.innerHTML = `
+        <div class="ticket-grid">
+            ${metaRows.map(r => `
+                <div class="${r.val.length > 26 ? 'ticket-span-2' : ''}">
+                    <small>${r.key}</small>
+                    <strong>${r.val}</strong>
+                </div>
+            `).join('')}
+            ${paymentRef ? `
+                <div class="ticket-span-2">
+                    <small>Payment Reference</small>
+                    <strong style="color: var(--green-hover);">✓ ${paymentRef}</strong>
+                </div>
+            ` : ''}
+        </div>
+        ${itemRows.length ? `
+            <div class="ticket-items">
+                ${itemRows.map(i => `
+                    <div class="ticket-item-row">
+                        <span>${i.label}</span>
+                        <strong>${i.amount}</strong>
+                    </div>
+                `).join('')}
+            </div>
+        ` : ''}
+        ${totalAmount ? `
+            <div class="ticket-total-row">
+                <span>Estimated Total</span>
+                <strong>${totalAmount}</strong>
+            </div>
+        ` : ''}
+    `;
+}
+let toastTimer = null;
+function showToast(message, type = 'error') {
+    const toast = document.getElementById('app-toast');
+    if (!toast) return;
+
+    toast.textContent = message;
+    toast.className = `app-toast show toast-${type}`;
+
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+        toast.classList.remove('show');
+    }, 3400);
+}
 window.prepareCheckout = async function (tab) {
     if (tab === 'supply' && getSelectedMaterials().length === 0) {
-        alert("Please select at least 1 load of material.");
+        showToast("Please select at least 1 load of material.");
         return;
     }
 
     const brgySelect = document.getElementById(`${tab}-brgy`);
     if (!brgySelect?.value) {
-        alert("Please select your Barangay / District (or pin your site on the map).");
+        showToast("Please select your Barangay / District (or pin your site on the map).");
         brgySelect?.focus();
         return;
     }
@@ -964,7 +1104,7 @@ window.prepareCheckout = async function (tab) {
     const conflict = validateTabDate(tab);
     if (conflict) {
         const resName = conflict.resource === 'backhoe' ? 'PC30 Backhoe' : 'Dump Truck';
-        alert(`Sorry, the ${resName} is unavailable on ${conflict.date}. Please select another date.`);
+        showToast(`Sorry, the ${resName} is unavailable on ${conflict.date}. Please select another date.`);
         return;
     }
 
@@ -989,7 +1129,7 @@ async function handleCheckoutSubmit(e) {
 
     const normalizedPhone = normalizePhPhone(document.getElementById('cust-phone').value);
     if (!normalizedPhone) {
-        alert("Please enter a valid 11-digit Philippine mobile number (e.g., 0917 123 4567).");
+        showToast("Please enter a valid 11-digit Philippine mobile number (e.g., 0917 123 4567).");
         return;
     }
 
@@ -1002,7 +1142,7 @@ async function handleCheckoutSubmit(e) {
         if (conflict) {
             const resName = conflict.resource === 'backhoe' ? 'PC30 Backhoe' : 'Dump Truck';
             closeModal('checkout-modal');
-            alert(`Sorry, the ${resName} was just booked for ${conflict.date}. Please choose another date.`);
+            showToast(`Sorry, the ${resName} was just booked for ${conflict.date}. Please choose another date.`);
             return;
         }
 
@@ -1116,7 +1256,7 @@ async function handleCheckoutSubmit(e) {
                 await refreshLiveAvailability();
                 validateTabDate(state.checkoutTab);
                 closeModal('checkout-modal');
-                alert(`Sorry, the ${resName} was just booked for ${conflictDate}. Please choose another date.`);
+                showToast(`Sorry, the ${resName} was just booked for ${conflictDate}. Please choose another date.`);
                 return;
             }
             throw txErr;
@@ -1124,7 +1264,7 @@ async function handleCheckoutSubmit(e) {
 
         closeModal('checkout-modal');
         document.getElementById('receipt-ticket').innerText = ticketId;
-        document.getElementById('receipt-summary').innerText = summaryText;
+        renderReceiptCard(summaryText);
         document.getElementById('receipt-modal').style.display = 'flex';
 
         // Upgrade #2: Download Official Quote as PNG
@@ -1150,7 +1290,7 @@ async function handleCheckoutSubmit(e) {
                     ? `https://m.me/${MESSENGER_USERNAME}`
                     : `https://m.me/`;
                 navigator.clipboard.writeText(updatedSummary).then(() => {
-                    alert("Order details copied to clipboard! Paste them in the chat.");
+                    showToast("Order details copied to clipboard! Paste them in the chat.");
                     window.open(messengerUrl, '_blank');
                 }).catch(() => {
                     window.open(messengerUrl, '_blank');
@@ -1185,7 +1325,7 @@ async function handleCheckoutSubmit(e) {
                         summaryText += `\n${refLine}`;
                     }
 
-                    document.getElementById('receipt-summary').innerText = summaryText;
+                    renderReceiptCard(summaryText);
                     syncShareActions(summaryText);
 
                     refStatus.style.color = '#047857';
@@ -1202,7 +1342,7 @@ async function handleCheckoutSubmit(e) {
 
     } catch (err) {
         console.error("Checkout error:", err);
-        alert("Unable to submit booking: " + err.message);
+        showToast("Unable to submit booking: " + err.message);
     } finally {
         btn.disabled = false;
         btn.innerText = "Generate Order Ticket";

@@ -7,6 +7,9 @@ let cachedOrders = [];
 let cachedBlockedDates = [];
 let lastRenderedOrders = [];
 let unsubscribeOrders = null;
+let unsubscribeTicketStatuses = null;
+let unsubscribeAvailability = null;
+let liveAvailability = null;
 let isInitialOrdersSnapshot = true;
 let seenPendingOrderIds = new Set();
 let alertsEnabled = false;
@@ -127,6 +130,11 @@ document.addEventListener("DOMContentLoaded", () => {
 
    document.getElementById('btn-logout').addEventListener('click', async () => {
         if (unsubscribeOrders) unsubscribeOrders();
+        if (unsubscribeTicketStatuses) unsubscribeTicketStatuses();
+        unsubscribeTicketStatuses = null;
+        if (unsubscribeAvailability) unsubscribeAvailability();
+        unsubscribeAvailability = null;
+        liveAvailability = null;
         isInitialOrdersSnapshot = true;
         seenPendingOrderIds.clear();
         await AuthService.logout();
@@ -254,7 +262,7 @@ const alertBtn = document.getElementById('btn-toggle-alerts');
             });
 
             await DbService.saveSettings(appData);
-            renderFleetUtilizationStrip();
+            renderFleetUtilizationStrip(liveAvailability);
             alert("Settings saved successfully!");
         } catch (err) {
             alert("Error saving settings: " + err.message);
@@ -273,7 +281,7 @@ async function loadBlockedDates() {
 
         if (!cachedBlockedDates.length) {
             container.innerHTML = '';
-            renderFleetUtilizationStrip();
+            renderFleetUtilizationStrip(liveAvailability);
             return;
         }
 
@@ -295,7 +303,7 @@ async function loadBlockedDates() {
                 </div>
             </div>
         `;
-        renderFleetUtilizationStrip();
+        renderFleetUtilizationStrip(liveAvailability);
     } catch (err) {
         console.error("Error loading blocked dates:", err);
     }
@@ -821,10 +829,40 @@ async function refreshOrders() {
         const rawOrders = await DbService.getOrders('All');
         cachedOrders = await attachPaymentRefs(rawOrders);
         renderOrders();
-        renderFleetUtilizationStrip();
+        renderFleetUtilizationStrip(liveAvailability);
         return;
     }
 
+   if (!unsubscribeTicketStatuses) {
+        unsubscribeTicketStatuses = DbService.subscribeTicketStatuses((updates) => {
+            const now = Date.now();
+            let changed = false;
+            for (const [key, data] of Object.entries(updates)) {
+                if (data?.paymentRef) {
+                    const prev = ticketStatusCache.get(key);
+                    if (!prev || prev.paymentRef !== data.paymentRef) {
+                        ticketStatusCache.set(key, { paymentRef: data.paymentRef, fetchedAt: now });
+                        changed = true;
+                    }
+                }
+            }
+            if (changed && cachedOrders.length) {
+                cachedOrders = cachedOrders.map(o => {
+                    const key = String(o.ticketId || o.id || '').trim();
+                    const cached = key ? ticketStatusCache.get(key) : null;
+                    return cached?.paymentRef ? { ...o, paymentRef: cached.paymentRef } : o;
+                });
+                renderOrders();
+            }
+        });
+    }
+
+    if (!unsubscribeAvailability) {
+        unsubscribeAvailability = DbService.subscribeAvailability((availMap) => {
+            liveAvailability = availMap;
+            renderFleetUtilizationStrip(liveAvailability);
+        });
+    }
     if (!unsubscribeOrders) {
         container.innerHTML = `<p class="sub-text" style="text-align:center; padding: 1rem 0;">Connecting to live dispatch feed...</p>`;
         unsubscribeOrders = DbService.subscribeOrders(
@@ -845,7 +883,7 @@ async function refreshOrders() {
                 seenPendingOrderIds = currentPendingIds;
                 cachedOrders = await attachPaymentRefs(orders);
                 renderOrders();
-                renderFleetUtilizationStrip();
+                renderFleetUtilizationStrip(liveAvailability);
             },
             (err) => {
                 container.innerHTML = `<p style="color:#B91C1C; text-align:center;">Failed to load orders: ${escapeHtml(err.message)}</p>`;
