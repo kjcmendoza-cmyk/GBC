@@ -19,7 +19,8 @@ export const DefaultData = {
             price: 1500,
             inStock: true,
             desc: "Plastering, masonry & concrete mix",
-            swatch: "sand"
+            swatch: "sand",
+            image: "washed-sand.jpg"
         },
         {
             id: "gravel",
@@ -27,7 +28,8 @@ export const DefaultData = {
             price: 1800,
             inStock: true,
             desc: "3/4\" crushed stone for slabs & footings",
-            swatch: "gravel"
+            swatch: "gravel",
+            image: "gravel.jpg"
         },
         {
             id: "escombro",
@@ -35,7 +37,8 @@ export const DefaultData = {
             price: 1200,
             inStock: true,
             desc: "Lot backfill, grading & road sub-base",
-            swatch: "escombro"
+            swatch: "escombro",
+            image: "escombro.jpg"
         }
     ],
     rates: {

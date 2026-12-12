@@ -1,4 +1,4 @@
-const CACHE_NAME = 'gbc-davao-v41';
+const CACHE_NAME = 'gbc-davao-v42';
 const ASSETS = [
   './',
   './index.html',
@@ -8,7 +8,10 @@ const ASSETS = [
   './admin.js',
   './davao-data.js',
   './firebase-config.js',
-  './manifest.json'
+  './manifest.json',
+  './washed-sand.jpg',
+  './gravel.jpg',
+  './escombro.jpg'
 ];
 
 self.addEventListener('install', event => {

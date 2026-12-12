@@ -803,17 +803,17 @@ function toMeters(val, unit) {
 
 const MATERIAL_VISUALS = {
   sand: {
-    photo: 'images/washed-sand.jpg',
+    photo: 'washed-sand.jpg',
     fallbackClass: 'swatch-sand',
     desc: 'Screened river sand for concrete & plastering'
   },
   gravel: {
-    photo: 'images/crushed-gravel.jpg',
+    photo: 'gravel.jpg',
     fallbackClass: 'swatch-gravel',
     desc: '3/4" crushed aggregates for slabs & footings'
   },
   escombro: {
-    photo: 'images/escombro.jpg',
+    photo: 'escombro.jpg',
     fallbackClass: 'swatch-escombro',
     desc: 'Compacting limestone fill for lot elevation'
   }
