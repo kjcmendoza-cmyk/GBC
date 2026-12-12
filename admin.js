@@ -13,7 +13,15 @@ let liveAvailability = null;
 let isInitialOrdersSnapshot = true;
 let seenPendingOrderIds = new Set();
 let alertsEnabled = false;
-
+let adminToastTimer;
+function showAdminToast(message) {
+  const toast = document.getElementById('admin-toast');
+  if (!toast) return;
+  toast.textContent = message;
+  toast.classList.add('show');
+  clearTimeout(adminToastTimer);
+  adminToastTimer = setTimeout(() => toast.classList.remove('show'), 3000);
+}
 function playNewOrderChime() {
     if (!alertsEnabled) return;
     try {
@@ -203,7 +211,7 @@ const alertBtn = document.getElementById('btn-toggle-alerts');
             closeModal('block-date-modal');
             await loadBlockedDates();
         } catch (err) {
-            alert("Failed to block date: " + err.message);
+            showAdminToast("Failed to block date: " + err.message);
         } finally {
             btn.disabled = false;
             btn.innerText = "Block Date";
@@ -234,7 +242,7 @@ const alertBtn = document.getElementById('btn-toggle-alerts');
             closeModal('edit-quote-modal');
             await refreshOrders();
         } catch (err) {
-            alert("Failed to update order: " + err.message);
+            showAdminToast("Failed to update order: " + err.message);
         } finally {
             btn.disabled = false;
             btn.innerText = "Save Updated Quote";
@@ -263,9 +271,9 @@ const alertBtn = document.getElementById('btn-toggle-alerts');
 
             await DbService.saveSettings(appData);
             renderFleetUtilizationStrip(liveAvailability);
-            alert("Settings saved successfully!");
+            showAdminToast("Settings saved successfully!");
         } catch (err) {
-            alert("Error saving settings: " + err.message);
+            showAdminToast("Error saving settings: " + err.message);
         } finally {
             btn.disabled = false;
             btn.innerText = "Save All Settings";
@@ -576,7 +584,7 @@ function renderRevenueSummary(sourceOrders = cachedOrders) {
 window.exportOrdersCsv = function() {
     const rowsSource = Array.isArray(lastRenderedOrders) ? lastRenderedOrders : [];
     if (!rowsSource.length) {
-        alert('No orders available to export.');
+        showAdminToast('No orders available to export.');
         return;
     }
 
@@ -956,7 +964,7 @@ function renderOrders() {
         </div>
     ` : '';
 const driverHtml = o.status === 'confirmed' ? `
-            <div style="margin-top:10px; padding:0.65rem; background:#FFFFFF; border:1px solid var(--purple-border); border-radius:8px; display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+            <div class="driver-assign-bar">
                 <input type="text" id="driver-input-${escapeHtml(o.id)}" value="${escapeHtml(o.driver || '')}" placeholder="Driver Name / Plate #" style="flex:1; min-width:150px; padding:0.45rem 0.65rem; font-size:0.84rem;">
                 <button type="button" class="btn btn-secondary" style="padding:0.45rem 0.75rem; font-size:0.82rem;" onclick="saveOrderDriver('${escapeHtml(o.id)}')">Save Driver</button>
                 <button type="button" class="btn btn-purple-outline" style="padding:0.45rem 0.75rem; font-size:0.82rem;" onclick="copyDriverSlip('${escapeHtml(o.id)}')">📋 Copy Driver Slip</button>
@@ -1010,23 +1018,19 @@ const driverHtml = o.status === 'confirmed' ? `
 }
 window.openPhotoPreview = function(src) {
     if (!src) return;
-    if (src.startsWith('data:')) {
-        const [header, b64] = src.split(',');
-        const mime = (header.match(/data:(.*?);/) || [])[1] || 'image/jpeg';
-        const bin = atob(b64);
-        const bytes = new Uint8Array(bin.length);
-        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-        window.open(URL.createObjectURL(new Blob([bytes], { type: mime })), '_blank', 'noopener');
-        return;
+    const modal = document.getElementById('photo-lightbox-modal');
+    const img = document.getElementById('photo-lightbox-img');
+    if (modal && img) {
+        img.src = src;
+        modal.style.display = 'flex';
     }
-    window.open(src, '_blank', 'noopener');
 };
 window.updateStatus = async function(id, status) {
     try {
         await DbService.updateOrderStatus(id, status);
         await refreshOrders();
     } catch (err) {
-        alert("Failed to update status: " + err.message);
+        showAdminToast("Failed to update status: " + err.message);
     }
 };
 window.saveOrderDriver = async function(id) {
@@ -1037,9 +1041,9 @@ window.saveOrderDriver = async function(id) {
         await DbService.assignOrderDriver(id, driverVal);
         const order = cachedOrders.find(o => o.id === id);
         if (order) order.driver = driverVal;
-        alert(driverVal ? `Driver "${driverVal}" saved!` : 'Driver assignment cleared.');
+        showAdminToast(driverVal ? `Driver "${driverVal}" saved!` : 'Driver assignment cleared.');
     } catch (err) {
-        alert('Failed to save driver: ' + err.message);
+        showAdminToast('Failed to save driver: ' + err.message);
     }
 };
 
@@ -1078,7 +1082,7 @@ window.copyDriverSlip = async function(id) {
     const slipText = lines.join('\n');
     try {
         await navigator.clipboard.writeText(slipText);
-        alert('Driver dispatch slip copied to clipboard! Paste it in your drivers group chat.');
+        showAdminToast('Driver dispatch slip copied to clipboard! Paste it in your drivers group chat.');
     } catch (_) {
         prompt('Copy this dispatch slip:', slipText);
     }
@@ -1097,10 +1101,16 @@ function populateSettings() {
 
     const matContainer = document.getElementById('materials-settings');
     matContainer.innerHTML = appData.materials.map((m, idx) => `
-        <div class="form-group input-row" style="align-items:center;">
-            <label style="width: 120px;">${escapeHtml(m.name)}:</label>
-            <input type="number" id="set-mat-${idx}" value="${m.price}" min="0" required>
-            <label style="margin-left:10px;"><input type="checkbox" id="set-stock-${idx}" ${m.inStock ? 'checked' : ''}> In Stock</label>
+        <div class="form-group input-row">
+            <label for="set-mat-${idx}">${escapeHtml(m.name)}</label>
+            <div class="currency-input-wrap">
+                <span class="currency-prefix">₱</span>
+                <input type="number" id="set-mat-${idx}" value="${m.price}" min="0" required>
+            </div>
+            <label class="stock-toggle-label">
+                <input type="checkbox" id="set-stock-${idx}" ${m.inStock ? 'checked' : ''}>
+                <span>In Stock</span>
+            </label>
         </div>
     `).join('');
 }

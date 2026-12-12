@@ -3,29 +3,39 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Admin - GBC Dispatch</title>
+    <title>Admin &mdash; GBC Dispatch</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="styles.css?v=9">
+    <link rel="stylesheet" href="styles.css?v=10">
     <meta name="theme-color" content="#2E1065">
 </head>
 <body class="admin-body">
     <!-- Login Screen -->
     <div id="login-screen" class="login-container">
         <div class="login-box">
-            <h2>GBC Dispatch Login</h2>
-            <p id="login-error" style="color:#B91C1C; font-size:0.85rem; margin-bottom:0.75rem; display:none;"></p>
+            <div class="login-brand-header">
+                <img src="https://raw.githubusercontent.com/kjcmendoza-cmyk/GBC/refs/heads/main/GBC-LOGO_B.png" alt="GBC Davao Logo" class="login-logo">
+                <span class="login-portal-pill">Dispatch Portal</span>
+                <h2>GBC Dispatch Login</h2>
+                <p class="login-sub">Sign in to manage Davao orders, fleet &amp; rates</p>
+            </div>
+            <p id="login-error" class="login-error-msg"></p>
             <form id="login-form">
                 <div class="form-group">
-                    <label for="admin-email">Email:</label>
-                    <input type="email" id="admin-email" required>
+                    <label for="admin-email">Email Address</label>
+                    <input type="email" id="admin-email" placeholder="dispatch@gbcdavao.com" required>
                 </div>
                 <div class="form-group">
-                    <label for="admin-password">Password:</label>
-                    <input type="password" id="admin-password" required>
+                    <label for="admin-password">Password</label>
+                    <div class="password-input-wrap">
+                        <input type="password" id="admin-password" required>
+                        <button type="button" class="btn-toggle-pw" aria-label="Toggle password visibility" onclick="const p=document.getElementById('admin-password'); p.type = p.type === 'password' ? 'text' : 'password';">
+                            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                        </button>
+                    </div>
                 </div>
-                <button type="submit" class="btn btn-primary btn-block">Login</button>
+                <button type="submit" class="btn btn-primary btn-block">Sign In to Dispatch</button>
             </form>
         </div>
     </div>
@@ -35,11 +45,17 @@
         <header class="main-header admin-header">
             <div class="header-container admin-header-bar">
                 <div class="admin-brand-group">
-                    <h1 class="brand-name">GBC <span class="accent-text">DISPATCH</span></h1>
-                    <span class="admin-subtitle">Davao Operations &amp; Fleet Control</span>
+                    <img src="https://raw.githubusercontent.com/kjcmendoza-cmyk/GBC/refs/heads/main/GBC-LOGO_B.png" alt="GBC Davao" class="admin-header-logo">
+                    <div>
+                        <h1 class="brand-name">GBC <span class="accent-text">DISPATCH</span></h1>
+                        <span class="admin-subtitle">Davao Operations &amp; Fleet Control</span>
+                    </div>
                 </div>
                 <div class="admin-header-actions">
-                    <button type="button" id="btn-toggle-alerts" class="btn btn-header-ghost">🔕 Alerts: Muted</button>
+                    <button type="button" id="btn-toggle-alerts" class="btn btn-header-ghost">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+                        <span>Alerts: Muted</span>
+                    </button>
                     <button type="button" id="btn-logout" class="btn btn-header-ghost">Logout</button>
                 </div>
             </div>
@@ -52,8 +68,14 @@
                     <button class="tab-btn" data-target="admin-settings">Rates &amp; Fleet</button>
                 </div>
                 <div class="admin-quick-actions">
-                    <button type="button" class="btn btn-toolbar-card" onclick="document.getElementById('block-date-modal').style.display='flex'">+ Block Date</button>
-                    <button type="button" class="btn btn-toolbar-card is-purple" onclick="exportOrdersCsv()">⬇ Export Sheet</button>
+                    <button type="button" class="btn btn-toolbar-card" onclick="document.getElementById('block-date-modal').style.display='flex'">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                        <span>Block Date</span>
+                    </button>
+                    <button type="button" class="btn btn-toolbar-card is-purple" onclick="exportOrdersCsv()">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                        <span>Export Sheet</span>
+                    </button>
                 </div>
             </div>
 
@@ -82,9 +104,9 @@
                 </div>
 
                 <!-- KPI Cards, Fleet Strip & Active Blocked Dates -->
-                <div id="revenue-load-summary" style="margin-bottom: 1rem;"></div>
-                <div id="fleet-utilization-strip" style="margin-bottom: 1rem;"></div>
-                <div id="blocked-dates-list" style="margin-bottom: 1rem;"></div>
+                <div id="revenue-load-summary" class="admin-section-stack"></div>
+                <div id="fleet-utilization-strip" class="admin-section-stack"></div>
+                <div id="blocked-dates-list" class="admin-section-stack"></div>
 
                 <div id="orders-list" class="orders-grid">
                     <!-- Orders injected here -->
@@ -93,49 +115,84 @@
 
             <!-- TAB B: Settings -->
             <section id="admin-settings" class="tab-content">
-                <h2 style="margin-bottom: 1rem; color: var(--text-dark);">System Settings</h2>
+                <div class="section-header">
+                    <h2>System Rates &amp; Fleet</h2>
+                    <span class="badge-purple">Live Pricing Sync</span>
+                </div>
+                <p class="sub-text">Changes update customer delivery and rental quotes immediately upon saving.</p>
+
                 <form id="settings-form">
-                    <h3 style="font-size: 1rem; margin: 1rem 0 0.5rem; color: var(--purple-dark);">Fleet Capacity</h3>
-                    <div class="form-grid-2">
-                        <div class="form-group">
-                            <label for="set-trucks">Dump Trucks</label>
-                            <input type="number" id="set-trucks" min="1" required>
-                        </div>
-                        <div class="form-group">
-                            <label for="set-backhoes">Backhoes</label>
-                            <input type="number" id="set-backhoes" min="1" required>
-                        </div>
-                    </div>
-
-                    <h3 style="font-size: 1rem; margin: 0.5rem 0; color: var(--purple-dark);">Service Base Rates (₱)</h3>
-                    <div class="form-grid-2">
-                        <div class="form-group">
-                            <label for="set-hauling">Hauling (Per Load)</label>
-                            <input type="number" id="set-hauling" min="0" required>
-                        </div>
-                        <div class="form-group">
-                            <label for="set-hauling-addon">Hauling Add-on (Rentals)</label>
-                            <input type="number" id="set-hauling-addon" min="0" required>
-                        </div>
-                    </div>
-                    <div class="form-grid-2">
-                        <div class="form-group">
-                            <label for="set-backhoe-daily">Backhoe (Daily)</label>
-                            <input type="number" id="set-backhoe-daily" min="0" required>
-                        </div>
-                        <div class="form-group">
-                            <label for="set-backhoe-addon">Backhoe Add-on (Hauling)</label>
-                            <input type="number" id="set-backhoe-addon" min="0" required>
+                    <div class="settings-section-card">
+                        <div class="settings-section-title">Fleet Capacity</div>
+                        <div class="form-grid-2">
+                            <div class="form-group">
+                                <label for="set-trucks">Dump Trucks</label>
+                                <input type="number" id="set-trucks" min="1" required>
+                            </div>
+                            <div class="form-group">
+                                <label for="set-backhoes">PC30 Backhoes</label>
+                                <input type="number" id="set-backhoes" min="1" required>
+                            </div>
                         </div>
                     </div>
 
-                    <h3 style="font-size: 1rem; margin: 0.5rem 0; color: var(--purple-dark);">Materials (Price per Load)</h3>
-                    <div id="materials-settings"></div>
+                    <div class="settings-section-card">
+                        <div class="settings-section-title">Service Base Rates (PHP)</div>
+                        <div class="form-grid-2">
+                            <div class="form-group">
+                                <label for="set-hauling">Hauling (Per Load)</label>
+                                <div class="currency-input-wrap">
+                                    <span class="currency-prefix">₱</span>
+                                    <input type="number" id="set-hauling" min="0" required>
+                                </div>
+                            </div>
+                            <div class="form-group">
+                                <label for="set-hauling-addon">Hauling Add-on (Rentals)</label>
+                                <div class="currency-input-wrap">
+                                    <span class="currency-prefix">₱</span>
+                                    <input type="number" id="set-hauling-addon" min="0" required>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="form-grid-2">
+                            <div class="form-group">
+                                <label for="set-backhoe-daily">Backhoe (Daily Rate)</label>
+                                <div class="currency-input-wrap">
+                                    <span class="currency-prefix">₱</span>
+                                    <input type="number" id="set-backhoe-daily" min="0" required>
+                                </div>
+                            </div>
+                            <div class="form-group">
+                                <label for="set-backhoe-addon">Backhoe Add-on (Hauling)</label>
+                                <div class="currency-input-wrap">
+                                    <span class="currency-prefix">₱</span>
+                                    <input type="number" id="set-backhoe-addon" min="0" required>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
 
-                    <button type="submit" class="btn btn-primary btn-block" style="margin-top: 1rem;">Save All Settings</button>
+                    <div class="settings-section-card">
+                        <div class="settings-section-title">Aggregates Pricing (Per ~3.0 cu.m. Load)</div>
+                        <div id="materials-settings"></div>
+                    </div>
+
+                    <button type="submit" class="btn btn-primary btn-block">Save All Settings</button>
                 </form>
             </section>
         </main>
+    </div>
+
+    <!-- Admin Non-Blocking Toast -->
+    <div id="admin-toast" class="app-toast" role="status" aria-live="polite"></div>
+
+    <!-- Site Photo Lightbox Modal -->
+    <div id="photo-lightbox-modal" class="lightbox-modal" onclick="this.style.display='none'">
+        <div class="lightbox-card is-wide" onclick="event.stopPropagation()">
+            <div class="lightbox-title">Customer Site Photo</div>
+            <img id="photo-lightbox-img" src="" alt="Customer site photo" class="lightbox-photo-img">
+            <button type="button" class="lightbox-close-btn" onclick="document.getElementById('photo-lightbox-modal').style.display='none'">Close Preview</button>
+        </div>
     </div>
 
     <!-- Manual Block Modal -->
@@ -143,27 +200,28 @@
         <div class="modal-content">
             <span class="close" onclick="closeModal('block-date-modal')">&times;</span>
             <h2>Manual Block Date</h2>
+            <p class="sub-text">Reserve equipment offline or mark maintenance days unavailable.</p>
             <form id="block-form">
                 <div class="form-group">
-                    <label for="block-resource">Resource:</label>
+                    <label for="block-resource">Resource</label>
                     <select id="block-resource">
                         <option value="backhoe">PC30 Backhoe</option>
                         <option value="truck">Dump Truck</option>
                     </select>
                 </div>
                 <div class="form-group">
-                    <label for="block-units">Units to Block:</label>
+                    <label for="block-units">Units to Block</label>
                     <select id="block-units">
                         <option value="all">All Units (Full Day Unavailable)</option>
                         <option value="1">1 Unit Only (Offline Booking)</option>
                     </select>
                 </div>
                 <div class="form-group">
-                    <label for="block-date">Date:</label>
+                    <label for="block-date">Date</label>
                     <input type="date" id="block-date" required>
                 </div>
                 <div class="form-group">
-                    <label for="block-notes">Notes (e.g. Offline Booking):</label>
+                    <label for="block-notes">Notes (e.g. Offline Booking)</label>
                     <input type="text" id="block-notes" placeholder="Optional reason">
                 </div>
                 <button type="submit" class="btn btn-primary btn-block">Block Date</button>
@@ -176,22 +234,23 @@
         <div class="modal-content">
             <span class="close" onclick="closeModal('edit-quote-modal')">&times;</span>
             <h2>Edit Verified Quote</h2>
+            <p class="sub-text">Update verified on-site load counts, schedule, or final total.</p>
             <form id="edit-quote-form">
                 <input type="hidden" id="edit-order-id">
                 <div class="form-group">
-                    <label for="edit-order-qty">Verified Number of Loads:</label>
+                    <label for="edit-order-qty">Verified Number of Loads</label>
                     <input type="number" id="edit-order-qty" min="1" required>
                 </div>
                 <div class="form-group" id="edit-material-group">
-                    <label for="edit-order-material">Material Load Breakdown:</label>
+                    <label for="edit-order-material">Material Load Breakdown</label>
                     <input type="text" id="edit-order-material" placeholder="e.g., Washed Sand (2 loads)">
                 </div>
                 <div class="form-group">
-                    <label for="edit-order-total">Updated Total Estimate:</label>
+                    <label for="edit-order-total">Updated Total Estimate</label>
                     <input type="text" id="edit-order-total" placeholder="e.g., ₱4,500" required>
                 </div>
                 <div class="form-group">
-                    <label for="edit-order-date">Scheduled Date:</label>
+                    <label for="edit-order-date">Scheduled Date</label>
                     <input type="date" id="edit-order-date" required>
                 </div>
                 <button type="submit" class="btn btn-primary btn-block">Save Updated Quote</button>

@@ -3,16 +3,23 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>GBC Sand, Gravel & Hauling Davao</title>
-    <meta name="description" content="Order Sand, Gravel, Hauling, and Backhoe rentals in Davao City. Fast, reliable, and transparent pricing.">
+    <title>GBC Sand, Gravel &amp; Hauling Davao</title>
+    <meta name="description" content="Order Sand, Gravel, Hauling, and Mini Backhoe rentals in Davao City. Fast, reliable dispatch and transparent fixed barangay rates.">
+    <!-- Open Graph / Social Sharing Preview -->
+    <meta property="og:title" content="GBC Davao — Sand, Gravel, Hauling &amp; Mini Backhoe">
+    <meta property="og:description" content="Instant barangay delivery quotes and online booking across Davao City.">
+    <meta property="og:image" content="https://raw.githubusercontent.com/kjcmendoza-cmyk/GBC/refs/heads/main/GBC-LOGO_B.png">
+    <meta property="og:type" content="website">
+    <link rel="apple-touch-icon" href="https://raw.githubusercontent.com/kjcmendoza-cmyk/GBC/refs/heads/main/GBC-LOGO_B.png">
+
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-    <link rel="stylesheet" href="styles.css?v=9">
+    <link rel="stylesheet" href="styles.css?v=10">
     <link rel="manifest" href="manifest.json">
     <meta name="theme-color" content="#2E1065">
-    <!-- LocalBusiness Schema -->
+
     <script type="application/ld+json">
     {
       "@context": "https://schema.org",
@@ -42,7 +49,7 @@
                 <img src="https://raw.githubusercontent.com/kjcmendoza-cmyk/GBC/refs/heads/main/GBC-LOGO_B.png" alt="GBC Davao Logo" class="brand-logo-badge">
                 <div class="brand-hero-text">
                     <h1 class="brand-name">GBC <span class="accent-text">DAVAO</span></h1>
-                    <p class="tagline">Aggregates Supply • Debris Hauling • Mini Backhoe</p>
+                    <p class="tagline">Aggregates Supply &bull; Debris Hauling &bull; Mini Backhoe</p>
                 </div>
             </div>
 
@@ -54,9 +61,18 @@
             </div>
 
             <div class="trust-badges">
-                <span>✓ Exact ~3.0 cu.m. Loads</span>
-                <span>✓ Fixed Barangay Rates</span>
-                <span>✓ Fast Dispatch</span>
+                <span class="trust-badge-item">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+                    Exact ~3.0 cu.m. Loads
+                </span>
+                <span class="trust-badge-item">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+                    Fixed Barangay Rates
+                </span>
+                <span class="trust-badge-item">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+                    Fast Dispatch
+                </span>
             </div>
         </div>
     </header>
@@ -82,13 +98,13 @@
         <section id="tab-supply" class="tab-content active">
             <div class="section-header">
                 <h2>Material Supply</h2>
-                <span class="badge-green">~2.8 – 3.0 cu.m. / Load</span>
+                <span class="badge-green">~2.8 &ndash; 3.0 cu.m. / Load</span>
             </div>
             <p class="sub-text">Select your construction aggregate below for instant barangay delivery pricing.</p>
             
             <div class="step-heading">
                 <span class="step-label"><span class="step-num">1</span> Select Loads per Material</span>
-                <small id="supply-vol-estimate" class="vol-pill">1 Load (~2.8 – 3.0 cu.m.)</small>
+                <small id="supply-vol-estimate" class="vol-pill">1 Load (~2.8 &ndash; 3.0 cu.m.)</small>
             </div>
 
             <div class="material-grid" id="material-list">
@@ -106,62 +122,69 @@
                             <strong>Open Foreman Volume Calculator</strong>
                         </div>
                     </div>
-                    <span class="chevron">▾</span>
+                    <svg class="chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
                 </summary>
                 <div class="helper-content">
                     <p class="helper-hint">Select project type and enter dimensions (supports m, ft, in, cm):</p>
 
-                    <div class="form-group" style="margin-bottom: 0.65rem;">
-    <select id="calc-purpose">
-        <option value="concrete">Concrete Pour (1:2:4 Mix — Slab / Footing / Column)</option>
-        <option value="filling">Lot Filling / Backfill (Escombro +25% Compaction)</option>
-        <option value="gravel">Gravel Driveway / Base Course (+10% Leveling)</option>
-        <option value="sand">Sand Bedding / Paver Base (+10% Leveling)</option>
-    </select>
-</div>
+                    <div class="form-group calc-purpose-group">
+                        <select id="calc-purpose">
+                            <option value="concrete">Concrete Pour (1:2:4 Mix &mdash; Slab / Footing / Column)</option>
+                            <option value="filling">Lot Filling / Backfill (Escombro +25% Compaction)</option>
+                            <option value="gravel">Gravel Driveway / Base Course (+10% Leveling)</option>
+                            <option value="sand">Sand Bedding / Paver Base (+10% Leveling)</option>
+                        </select>
+                    </div>
 
                     <div id="calc-sections"></div>
 
-                    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.75rem;">
+                    <div class="calc-toolbar">
                         <button type="button" id="btn-add-section" class="btn-link-purple">+ Add Another Section</button>
-                        <label id="calc-wastage-wrap" style="display:inline-flex; align-items:center; gap:0.4rem; font-size:0.8rem; font-weight:600; color:var(--text-dark); cursor:pointer;">
-                            <input type="checkbox" id="calc-wastage" checked style="width:15px; height:15px; accent-color:var(--green-main);">
+                        <label id="calc-wastage-wrap" class="calc-wastage-label">
+                            <input type="checkbox" id="calc-wastage" checked>
                             <span>+5% Concrete Wastage</span>
                         </label>
                     </div>
 
                     <div class="calc-footer">
-                        <div id="calc-breakdown" style="font-size:0.84rem; line-height:1.45; flex:1; min-width:210px;">
+                        <div id="calc-breakdown" class="calc-breakdown-box">
                             Enter dimensions above to estimate loads.
                         </div>
                         <button type="button" id="btn-apply-calc" class="btn btn-purple-outline">Apply All to Order</button>
                     </div>
 
-                    <small style="display:block; margin-top:0.65rem; padding-top:0.55rem; border-top:1px dashed var(--purple-border); color:var(--text-muted); font-size:0.76rem; line-height:1.4;">
+                    <small class="calc-disclaimer">
                         *Guide only (~2.8 cu.m./load). Actual loads vary with ground slope, moisture, and compaction; please confirm with your mason or foreman before ordering.
                     </small>
                 </div>
             </details>
-<hr class="step-divider">
-<div class="step-heading">
-    <span class="step-label"><span class="step-num">2</span> Delivery Location &amp; Schedule</span>
-</div>
+
+            <hr class="step-divider">
+
+            <div class="step-heading">
+                <span class="step-label"><span class="step-num">2</span> Delivery Location &amp; Schedule</span>
+            </div>
+
             <div class="map-slot">
-    <div id="map-picker-wrapper" class="map-picker-card">
-        <div class="map-header">
-            <label for="map-search-input">Pin Exact Site Location (Davao City)</label>
-            <button type="button" id="btn-use-gps" class="btn-gps">📍 Use My GPS</button>
-        </div>
+                <div id="map-picker-wrapper" class="map-picker-card">
+                    <div class="map-header">
+                        <label for="map-search-input">Pin Exact Site Location (Davao City)</label>
+                        <button type="button" id="btn-use-gps" class="btn-gps">
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3"/><path d="M12 19v3"/><path d="M2 12h3"/><path d="M19 12h3"/></svg>
+                            <span>Use My GPS</span>
+                        </button>
+                    </div>
 
-        <div class="map-search-wrap">
-            <input type="text" id="map-search-input" placeholder="Search street, barangay, or landmark (e.g. Matina, Buhangin)..." autocomplete="off">
-            <ul id="map-search-results" class="map-results-list"></ul>
-        </div>
+                    <div class="map-search-wrap">
+                        <input type="text" id="map-search-input" placeholder="Search street, barangay, or landmark (e.g. Matina, Buhangin)..." autocomplete="off">
+                        <ul id="map-search-results" class="map-results-list"></ul>
+                    </div>
 
-        <div id="davao-map"></div>
-        <small id="map-pinned-label" class="map-coords-text">Search above, tap the map, or drag the pin to mark your exact drop-off/site spot.</small>
-    </div>
-</div>
+                    <div id="davao-map"></div>
+                    <small id="map-pinned-label" class="map-coords-text">Search above, tap the map, or drag the pin to mark your exact drop-off/site spot.</small>
+                </div>
+            </div>
+
             <div class="form-grid-2">
                 <div class="form-group">
                     <label for="supply-brgy">Delivery Barangay</label>
@@ -173,7 +196,8 @@
                     <input type="date" id="supply-date">
                 </div>
             </div>
-<hr class="step-divider">
+
+            <hr class="step-divider">
 
             <div class="step-heading">
                 <span class="step-label"><span class="step-num">3</span> Transparent Price Breakdown</span>
@@ -185,7 +209,10 @@
                 <div class="summary-total"><span>Total Estimate</span> <span id="supply-total">₱0.00</span></div>
             </div>
             
-            <button class="btn btn-primary btn-block" onclick="prepareCheckout('supply')">Continue to Checkout →</button>
+            <button type="button" class="btn btn-primary btn-block" onclick="prepareCheckout('supply')">
+                <span>Continue to Checkout</span>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+            </button>
         </section>
 
         <!-- TAB 2: Hauling -->
@@ -215,7 +242,7 @@
                     <small class="muted-note">Final count verified on-site</small>
                 </div>
                 <div class="stepper">
-                    <button type="button" class="btn-step" id="hauling-minus">−</button>
+                    <button type="button" class="btn-step" id="hauling-minus">&minus;</button>
                     <input type="number" id="hauling-qty" value="1" min="1" readonly>
                     <button type="button" class="btn-step" id="hauling-plus">+</button>
                 </div>
@@ -277,7 +304,10 @@
                 <div class="summary-total"><span>Total Estimate</span> <span id="hauling-total">₱0.00</span></div>
             </div>
 
-            <button class="btn btn-primary btn-block" onclick="prepareCheckout('hauling')">Continue to Checkout →</button>
+            <button type="button" class="btn btn-primary btn-block" onclick="prepareCheckout('hauling')">
+                <span>Continue to Checkout</span>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+            </button>
         </section>
 
         <!-- TAB 3: Rental -->
@@ -289,15 +319,28 @@
             <p class="sub-text">Reserve our compact excavator for residential digs, trenching, or lot clearing.</p>
 
             <div class="featured-card">
-                <div class="featured-top">
-                    <span class="unit-tag">COMPACT EXCAVATOR</span>
-                    <h3>Komatsu PC30 Mini Backhoe</h3>
-                </div>
-                <p>Built for tight residential streets and subdivision lots where full-size backhoes cannot enter.</p>
-                <div class="spec-pills">
-                    <span>1.55m Ultra-Compact Width</span>
-                    <span>~3.15m Dig Depth</span>
-                    <span>Concrete-Safe Rubber Tracks</span>
+                <div class="featured-flex">
+                    <div class="featured-copy">
+                        <span class="unit-tag">COMPACT EXCAVATOR</span>
+                        <h3>Komatsu PC30 Mini Backhoe</h3>
+                        <p>Built for tight residential streets and subdivision lots where full-size backhoes cannot enter.</p>
+                        <div class="spec-pills">
+                            <span>1.55m Ultra-Compact Width</span>
+                            <span>~3.15m Dig Depth</span>
+                            <span>Concrete-Safe Rubber Tracks</span>
+                        </div>
+                    </div>
+                    <div class="featured-diagram" aria-hidden="true">
+                        <svg width="64" height="44" viewBox="0 0 64 44" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                            <rect x="6" y="31" width="32" height="8" rx="4"/>
+                            <circle cx="11" cy="35" r="1.5" fill="currentColor"/>
+                            <circle cx="22" cy="35" r="1.5" fill="currentColor"/>
+                            <circle cx="33" cy="35" r="1.5" fill="currentColor"/>
+                            <path d="M10 31V16a3 3 0 0 1 3-3h10l5 9v9"/>
+                            <path d="M28 21l13-13 11 12-4 7"/>
+                            <path d="M48 27l6 3-3 5-5-3z"/>
+                        </svg>
+                    </div>
                 </div>
             </div>
 
@@ -321,7 +364,7 @@
                     <small class="muted-note">8 operating hours per day</small>
                 </div>
                 <div class="stepper">
-                    <button type="button" class="btn-step" id="rental-minus">−</button>
+                    <button type="button" class="btn-step" id="rental-minus">&minus;</button>
                     <input type="number" id="rental-qty" value="1" min="1" max="14" readonly>
                     <button type="button" class="btn-step" id="rental-plus">+</button>
                 </div>
@@ -343,7 +386,7 @@
                     <label>Estimated Hauling Loads</label>
                 </div>
                 <div class="stepper">
-                    <button type="button" class="btn-step" id="rental-haul-minus">−</button>
+                    <button type="button" class="btn-step" id="rental-haul-minus">&minus;</button>
                     <input type="number" id="rental-haul-qty" value="1" min="1" readonly>
                     <button type="button" class="btn-step" id="rental-haul-plus">+</button>
                 </div>
@@ -376,39 +419,48 @@
             </div>
 
             <div class="price-summary">
-                <div class="summary-row"><span>Daily Rate × Days</span> <span id="rental-base">₱0.00</span></div>
+                <div class="summary-row"><span>Daily Rate &times; Days</span> <span id="rental-base">₱0.00</span></div>
                 <div class="summary-row"><span>Equipment Mobilization</span> <span id="rental-mob">₱0.00</span></div>
                 <div class="summary-row" id="rental-haul-row" style="display:none;"><span>Hauling Add-on</span> <span id="rental-haul-fee">₱0.00</span></div>
                 <div class="summary-total"><span>Total Estimate</span> <span id="rental-total">₱0.00</span></div>
             </div>
 
-            <button class="btn btn-primary btn-block" onclick="prepareCheckout('rental')">Continue to Checkout →</button>
+            <button type="button" class="btn btn-primary btn-block" onclick="prepareCheckout('rental')">
+                <span>Continue to Checkout</span>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+            </button>
         </section>
-
     </main>
-<footer class="site-footer">
+
+    <footer class="site-footer">
         <div class="footer-container">
             <strong class="footer-title">GBC Sand, Gravel Supply &amp; Hauling Davao</strong>
             <p class="footer-address">Purok 8, Waan, Davao City</p>
             <div class="footer-links">
                 <a href="tel:+639174347647">0917 434 7647</a>
-                <span>•</span>
+                <span>&bull;</span>
                 <a href="tel:+639939676948">0993 967 6948</a>
-                <span>•</span>
+                <span>&bull;</span>
                 <a href="mailto:gbcsandandgravelsupply@gmail.com">gbcsandandgravelsupply@gmail.com</a>
             </div>
         </div>
     </footer>
+
     <!-- Non-Blocking Toast Notification -->
     <div id="app-toast" class="app-toast" role="status" aria-live="polite"></div>
+
     <!-- Sticky Mobile Checkout Bar -->
     <div id="mobile-checkout-bar" class="mobile-checkout-bar" role="region" aria-label="Order summary">
         <div class="mobile-bar-info">
             <span id="mobile-bar-total" class="mobile-bar-total">₱0</span>
             <span id="mobile-bar-meta" class="mobile-bar-meta">0 loads selected</span>
         </div>
-        <button type="button" id="mobile-checkout-btn" class="btn btn-primary mobile-bar-btn">Checkout →</button>
+        <button type="button" id="mobile-checkout-btn" class="btn btn-primary mobile-bar-btn">
+            <span>Checkout</span>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>
+        </button>
     </div>
+
     <!-- Checkout Modal -->
     <div id="checkout-modal" class="modal">
         <div class="modal-content">
@@ -417,19 +469,19 @@
             <p class="sub-text">Enter your delivery or site details to generate a dispatch ticket.</p>
             <form id="checkout-form">
                 <div class="form-group">
-                    <label>Full Name</label>
+                    <label for="cust-name">Full Name</label>
                     <input type="text" id="cust-name" placeholder="Juan Dela Cruz" required>
                 </div>
                 <div class="form-group">
-    <label for="cust-phone">Mobile Number</label>
-    <input type="tel" id="cust-phone" required inputmode="tel" autocomplete="tel" placeholder="0917 123 4567 or +63917...">
-</div>
+                    <label for="cust-phone">Mobile Number</label>
+                    <input type="tel" id="cust-phone" required inputmode="tel" autocomplete="tel" placeholder="0917 123 4567 or +63917...">
+                </div>
                 <div class="form-group">
-                    <label>Exact Street / Purok / Landmark</label>
+                    <label for="cust-address">Exact Street / Purok / Landmark</label>
                     <textarea id="cust-address" required rows="2" placeholder="e.g., Phase 2 Block 4, near Barangay Hall"></textarea>
                 </div>
                 <div class="form-group">
-                    <label>Site Notes (Optional)</label>
+                    <label for="cust-notes">Site Notes (Optional)</label>
                     <textarea id="cust-notes" rows="2" placeholder="Gate clearance, narrow alley, preferred time..."></textarea>
                 </div>
                 <button type="submit" class="btn btn-primary btn-block">Generate Order Ticket</button>
@@ -440,56 +492,75 @@
     <!-- Receipt Modal -->
     <div id="receipt-modal" class="modal">
         <div class="modal-content">
-            <div class="ticket-badge">✓ TICKET READY</div>
-            <h2 style="color: var(--purple-dark);">Booking Created!</h2>
-            <p>Ticket ID: <strong id="receipt-ticket" style="color: var(--purple-main);"></strong></p>
+            <div class="ticket-badge">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+                <span>TICKET READY</span>
+            </div>
+            <h2 class="receipt-heading">Booking Created!</h2>
+            <p class="receipt-ticket-line">Ticket ID: <strong id="receipt-ticket" class="receipt-ticket-id"></strong></p>
+
             <div id="receipt-summary" class="receipt-ticket-card"></div>
-            <div id="qr-payment-box" style="margin-top:12px; padding:0.85rem; background:#FAFAFF; border:1.5px solid var(--purple-border); border-radius:10px;">
-                <strong style="display:block; font-size:0.88rem; color:var(--purple-dark); margin-bottom:0.35rem;">Reservation Deposit (GCash / Bank Transfer)</strong>
-                <p class="sub-text" style="margin-bottom:0.6rem; font-size:0.8rem;">Scan or transfer to lock in your slot, then enter your reference number below (optional):</p>
-                <div style="display:flex; flex-direction:column; align-items:center; text-align:center; gap:0.5rem; margin-bottom:0.75rem;">
-    <div onclick="document.getElementById('qr-zoom-modal').style.display='flex'" style="cursor:pointer; display:inline-flex; flex-direction:column; align-items:center; background:#fff; border:1px solid var(--border); border-radius:10px; padding:8px; box-shadow:0 2px 6px rgba(0,0,0,0.06);" title="Tap to enlarge QR">
-        <img id="gcash-qr-img" src="gcash-qr.png" alt="GCash / InstaPay QR Code" style="width:125px; height:125px; object-fit:contain; display:block;" onerror="this.parentElement.style.display='none'">
-        <span style="font-size:0.72rem; font-weight:600; color:var(--primary, #2E1065); margin-top:4px;">🔍 Tap QR to enlarge</span>
-    </div>
-    <div style="font-size:0.82rem; color:var(--text-dark); line-height:1.45;">
-        <div><strong>GCash / Account Name:</strong> L** C. (GBC Davao)</div>
-        <div><strong>GCash Number:</strong> 0993 967 6948</div>
-        <small class="muted-note">Include your Ticket ID in the transfer notes if possible.</small>
-    </div>
-</div>
-                <div style="display:flex; gap:0.45rem;">
-                    <input type="text" id="payment-ref-input" placeholder="GCash / Bank Ref # (optional)" style="padding:0.55rem 0.7rem; font-size:0.86rem;">
-                    <button type="button" id="btn-save-ref" class="btn btn-purple-outline" style="white-space:nowrap;">Save Ref</button>
+
+            <div id="qr-payment-box" class="qr-payment-card">
+                <strong class="qr-payment-title">Reservation Deposit (GCash / Bank Transfer)</strong>
+                <p class="sub-text qr-payment-desc">Scan or transfer to lock in your slot, then enter your reference number below (optional):</p>
+
+                <div class="qr-center-stack">
+                    <div id="qr-thumb-wrapper" class="qr-thumb-btn" onclick="document.getElementById('qr-zoom-modal').style.display='flex'" title="Tap to enlarge QR">
+                        <img id="gcash-qr-img" src="gcash-qr.png" alt="GCash / InstaPay QR Code" class="qr-thumb-img" onerror="this.parentElement.style.display='none'">
+                        <span class="qr-zoom-hint">
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></svg>
+                            <span>Tap QR to enlarge</span>
+                        </span>
+                    </div>
+
+                    <div class="qr-account-meta">
+                        <div><strong>GCash / Account Name:</strong> L** C. (GBC Davao)</div>
+                        <div><strong>GCash Number:</strong> 0993 967 6948</div>
+                        <small class="muted-note">Include your Ticket ID in the transfer notes if possible.</small>
+                    </div>
                 </div>
-                <small id="payment-ref-status" style="display:block; margin-top:0.35rem; font-size:0.78rem; font-weight:600;"></small>
+
+                <div class="qr-ref-row">
+                    <input type="text" id="payment-ref-input" placeholder="GCash / Bank Ref # (optional)">
+                    <button type="button" id="btn-save-ref" class="btn btn-purple-outline btn-nowrap">Save Ref</button>
+                </div>
+                <small id="payment-ref-status" class="qr-ref-status"></small>
             </div>
-            <p class="sub-text" style="margin-top:12px;">Send this ticket to our dispatch team to lock in your schedule:</p>
+
+            <p class="sub-text receipt-share-prompt">Send this ticket to our dispatch team to lock in your schedule:</p>
+
             <div class="modal-actions">
-                <button type="button" id="btn-download-quote" class="btn btn-purple-outline btn-block" style="padding: 0.85rem 1.3rem; font-size: 0.98rem;">Download Official Quote (PNG)</button>
-                <button id="btn-whatsapp" class="btn btn-whatsapp btn-block">Confirm via WhatsApp</button>
-                <button id="btn-messenger" class="btn btn-messenger btn-block">Copy &amp; Open Messenger</button>
-                <button class="btn btn-secondary btn-block" onclick="window.location.reload()">Close &amp; Start New</button>
+                <button type="button" id="btn-download-quote" class="btn btn-purple-outline btn-block btn-quote-download">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                    <span>Download Official Quote (PNG)</span>
+                </button>
+                <button type="button" id="btn-whatsapp" class="btn btn-whatsapp btn-block">Confirm via WhatsApp</button>
+                <button type="button" id="btn-messenger" class="btn btn-messenger btn-block">Copy &amp; Open Messenger</button>
+                <button type="button" class="btn btn-secondary btn-block" onclick="window.location.reload()">Close &amp; Start New</button>
             </div>
         </div>
     </div>
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script type="module" src="app.js"></script>
-<script>
-    if ('serviceWorker' in navigator) {
-        navigator.serviceWorker.register('sw.js');
-    }
-</script>
-<div id="qr-zoom-modal" onclick="this.style.display='none'" style="display:none; position:fixed; inset:0; z-index:9999; background:rgba(15, 23, 42, 0.85); align-items:center; justify-content:center; padding:1.25rem; backdrop-filter:blur(2px);">
-    <div onclick="event.stopPropagation()" style="background:#fff; border-radius:16px; padding:1.25rem; width:100%; max-width:340px; text-align:center; box-shadow:0 20px 40px rgba(0,0,0,0.4);">
-        <div style="font-weight:700; font-size:0.95rem; color:#1e293b; margin-bottom:0.75rem;">Scan via GCash / InstaPay</div>
-        <img src="gcash-qr.png" alt="Enlarged GCash QR Code" style="width:100%; max-width:260px; aspect-ratio:1/1; object-fit:contain; display:block; margin:0 auto 0.75rem; border:1px solid #e2e8f0; border-radius:10px; padding:8px; background:#fff;">
-        <div style="font-size:0.85rem; color:#334155; margin-bottom:0.9rem; line-height:1.4;">
-            <strong>L** C. (GBC Davao)</strong><br>
-            0993 967 6948
+
+    <!-- QR Zoom Modal -->
+    <div id="qr-zoom-modal" class="lightbox-modal" onclick="this.style.display='none'">
+        <div class="lightbox-card" onclick="event.stopPropagation()">
+            <div class="lightbox-title">Scan via GCash / InstaPay</div>
+            <img src="gcash-qr.png" alt="Enlarged GCash QR Code" class="lightbox-qr-img">
+            <div class="lightbox-caption">
+                <strong>L** C. (GBC Davao)</strong><br>
+                0993 967 6948
+            </div>
+            <button type="button" class="lightbox-close-btn" onclick="document.getElementById('qr-zoom-modal').style.display='none'">Close</button>
         </div>
-        <button type="button" onclick="document.getElementById('qr-zoom-modal').style.display='none'" style="width:100%; padding:0.65rem; border:none; border-radius:8px; background:#2E1065; color:#fff; font-weight:600; font-size:0.9rem; cursor:pointer;">Close</button>
     </div>
-</div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script type="module" src="app.js"></script>
+    <script>
+        if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.register('sw.js');
+        }
+    </script>
 </body>
 </html>

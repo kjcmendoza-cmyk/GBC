@@ -785,6 +785,7 @@ function renderMaterialCards() {
 
         return `
             <div class="mat-card ${qty > 0 ? 'selected' : ''}" data-id="${m.id}" role="button" tabindex="0" aria-label="${m.name}, ₱${m.price.toLocaleString()} per load">
+                ${qty > 0 ? `<span class="mat-selected-badge">&#10003; Selected</span>` : ''}
                 <div class="mat-card-header">
                     <span class="mat-swatch swatch-${swatch}" aria-hidden="true"></span>
                     <div class="mat-card-top">
@@ -794,7 +795,7 @@ function renderMaterialCards() {
                     </div>
                 </div>
                 <div class="mat-card-stepper">
-                    <button type="button" class="mat-step-minus" data-id="${m.id}" aria-label="Decrease ${m.name}">−</button>
+                    <button type="button" class="mat-step-minus" data-id="${m.id}" aria-label="Decrease ${m.name}">&minus;</button>
                     <span>${qty} load${qty === 1 ? '' : 's'}</span>
                     <button type="button" class="mat-step-plus" data-id="${m.id}" aria-label="Increase ${m.name}">+</button>
                 </div>
@@ -1020,7 +1021,7 @@ function renderReceiptCard(summaryText) {
         if (!line || line === 'ORDER DETAILS:' || line.startsWith('📍 Map Pin:')) continue;
         if (line.startsWith('Payment Ref:')) {
             paymentRef = line.replace('Payment Ref:', '').trim();
-        } else if (/^Total/i.test(line) && line.includes(':')) {
+        } else if (/^Total Est/i.test(line) && line.includes(':')) {
             totalAmount = line.split(':').slice(1).join(':').trim();
         } else if (line.startsWith('-') || line.startsWith('•')) {
             const clean = line.replace(/^[-•]\s*/, '');
