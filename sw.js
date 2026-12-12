@@ -1,36 +1,24 @@
-const CACHE_NAME = 'gbc-davao-v43';
-
-// The app cannot run without these; install fails (and retries later) if one is missing.
-const CORE_ASSETS = [
+const CACHE_NAME = 'gbc-davao-v41';
+const ASSETS = [
   './',
   './index.html',
-  './styles.css?v=13',
-  './app.js',
-  './davao-data.js',
-  './firebase-config.js'
-];
-
-// Nice to have offline; a missing file here never blocks installation.
-const OPTIONAL_ASSETS = [
   './admin.html',
+  './styles.css?v=12',
+  './app.js',
   './admin.js',
-  './manifest.json',
-  './gcash-qr.png',
-  './images/washed-sand.jpg',
-  './images/crushed-gravel.jpg',
-  './images/escombro.jpg',
-  './images/komatsu-pc30.jpg'
+  './davao-data.js',
+  './firebase-config.js',
+  './manifest.json'
 ];
-
-const fresh = url => new Request(url, { cache: 'reload' });
 
 self.addEventListener('install', event => {
   self.skipWaiting();
   event.waitUntil(
-    caches.open(CACHE_NAME).then(async cache => {
-      await cache.addAll(CORE_ASSETS.map(fresh));
-      await Promise.allSettled(OPTIONAL_ASSETS.map(url => cache.add(fresh(url))));
-    })
+    caches.open(CACHE_NAME).then(cache =>
+      Promise.all(
+        ASSETS.map(url => cache.add(new Request(url, { cache: 'reload' })))
+      )
+    )
   );
 });
 

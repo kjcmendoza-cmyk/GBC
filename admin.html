@@ -3,22 +3,22 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Admin &mdash; GBC Sand and Gravel Supply</title>
+    <title>Admin &mdash; GBC Dispatch</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="styles.css?v=13">
-    <meta name="theme-color" content="#1E3577">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="styles.css?v=12">
+    <meta name="theme-color" content="#0E1116">
 </head>
 <body class="admin-body">
     <!-- Login Screen -->
     <div id="login-screen" class="login-container">
         <div class="login-box">
             <div class="login-brand-header">
-                <img src="https://raw.githubusercontent.com/kjcmendoza-cmyk/GBC/refs/heads/main/GBC-LOGO_B.png" alt="GBC Sand and Gravel Supply" class="login-logo">
+                <img src="https://raw.githubusercontent.com/kjcmendoza-cmyk/GBC/refs/heads/main/GBC-LOGO_B.png" alt="GBC Davao Logo" class="login-logo">
                 <span class="login-portal-pill">Dispatch Portal</span>
                 <h2>GBC Dispatch Login</h2>
-                <p class="login-sub">Sign in to manage orders, fleet &amp; rates</p>
+                <p class="login-sub">Sign in to manage Davao orders, fleet &amp; rates</p>
             </div>
             <p id="login-error" class="login-error-msg"></p>
             <form id="login-form">
@@ -46,18 +46,19 @@
             <div class="header-grid-overlay" aria-hidden="true"></div>
             <div class="header-container admin-header-bar">
                 <div class="admin-brand-group">
-                    <div class="brand-emblem">
-                        <svg viewBox="0 0 48 48" fill="currentColor" aria-hidden="true">
-                            <path d="M3 13h25l-3 17H7z"/>
-                            <path d="M30 18h8.5l6.5 8v9H30z"/>
-                            <path fill="#FFFFFF" d="M33 21h4.5l4 5H33z"/>
-                            <rect x="3" y="31" width="42" height="4" rx="1"/>
-                            <g stroke="#FFFFFF" stroke-width="2"><circle cx="13" cy="36" r="5.5"/><circle cx="36" cy="36" r="5.5"/></g>
+                    <div class="brand-emblem" aria-hidden="true">
+                        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M2 7h11v8H2z"/>
+                            <path d="M2 7l2-3h7l2 3"/>
+                            <path d="M13 10h4.5l2.5 3v2h-7v-5z"/>
+                            <circle cx="6.5" cy="17.5" r="2.2"/>
+                            <circle cx="17.5" cy="17.5" r="2.2"/>
+                            <line x1="8.7" y1="17.5" x2="15.3" y2="17.5"/>
                         </svg>
                     </div>
                     <div>
-                        <h1 class="brand-name">GBC <span class="accent-text">Dispatch</span></h1>
-                        <span class="admin-subtitle">Sand and Gravel Supply &bull; Fleet Control</span>
+                        <h1 class="brand-name">GBC <span class="accent-text">DISPATCH</span></h1>
+                        <span class="admin-subtitle">Davao Operations &amp; Fleet Control</span>
                     </div>
                 </div>
                 <div class="admin-header-actions">
@@ -247,7 +248,7 @@
             <form id="edit-quote-form">
                 <input type="hidden" id="edit-order-id">
                 <div class="form-group">
-                    <label for="edit-order-qty" id="edit-qty-label">Verified Number of Loads</label>
+                    <label for="edit-order-qty">Verified Number of Loads</label>
                     <input type="number" id="edit-order-qty" min="1" required>
                 </div>
                 <div class="form-group" id="edit-material-group">
