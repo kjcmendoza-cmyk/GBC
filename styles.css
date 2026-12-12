@@ -3068,82 +3068,17 @@ input:focus, select:focus, textarea:focus {
     .payment-method-group { grid-template-columns: 1fr; }
     .calc-section-grid { grid-template-columns: 1fr; }
 }
+
 /* =========================================
-   COMPACT SUBTLE HEADER CALL PILL (OPTION 1)
+   HIDE HEADER CALL BUTTON ON MOBILE ONLY
    ========================================= */
-
-/* 1. Tone down the bright green fill into a subtle glass-navy pill */
-header a[href^="tel:"],
-.hero-header a[href^="tel:"],
-.brand-header a[href^="tel:"] {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 0.45rem;
-    width: auto;
-    padding: 0.55rem 1rem;
-    background: rgba(255, 255, 255, 0.10);
-    border: 1px solid rgba(255, 255, 255, 0.24);
-    border-radius: 999px;
-    color: #FFFFFF;
-    font-size: 0.88rem;
-    font-weight: 700;
-    box-shadow: none;
-    transition: background 0.18s ease, border-color 0.18s ease;
-}
-
-header a[href^="tel:"]:hover,
-.hero-header a[href^="tel:"]:hover,
-.brand-header a[href^="tel:"]:hover {
-    background: rgba(255, 255, 255, 0.18);
-    border-color: rgba(255, 255, 255, 0.38);
-}
-
-/* Keep only the phone icon emerald green for subtle visual cue */
-header a[href^="tel:"] svg,
-.hero-header a[href^="tel:"] svg,
-.brand-header a[href^="tel:"] svg {
-    color: #34D399;
-    stroke: #34D399;
-    width: 15px;
-    height: 15px;
-    flex-shrink: 0;
-}
-
-/* 2. Mobile: Compact single-row bar instead of a full-width banner button */
 @media (max-width: 768px) {
-    /* Align the pill and "Direct Dispatch • Mon–Sun" side by side */
+    header div:has(> a[href^="tel:"]),
+    .hero-header div:has(> a[href^="tel:"]),
+    .brand-header div:has(> a[href^="tel:"]),
     header a[href^="tel:"],
     .hero-header a[href^="tel:"],
     .brand-header a[href^="tel:"] {
-        width: auto !important;
-        padding: 0.42rem 0.82rem;
-        font-size: 0.8rem;
-    }
-
-    header div:has(> a[href^="tel:"]),
-    .hero-header div:has(> a[href^="tel:"]),
-    .brand-header div:has(> a[href^="tel:"]) {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        justify-content: space-between;
-        gap: 0.5rem;
-        width: 100%;
-        margin-top: 0.65rem;
-        padding-top: 0.6rem;
-        border-top: 1px solid rgba(255, 255, 255, 0.12);
-        text-align: left;
-    }
-
-    header div:has(> a[href^="tel:"]) small,
-    header div:has(> a[href^="tel:"]) p,
-    header div:has(> a[href^="tel:"]) span,
-    .hero-header div:has(> a[href^="tel:"]) small,
-    .hero-header div:has(> a[href^="tel:"]) p,
-    .hero-header div:has(> a[href^="tel:"]) span {
-        margin: 0;
-        font-size: 0.72rem;
-        color: rgba(255, 255, 255, 0.72);
+        display: none !important;
     }
 }
