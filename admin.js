@@ -77,7 +77,8 @@ const DETAIL_LABELS = {
     haulQty: 'Hauling Loads',
     brgy: 'Barangay',
     date: 'Scheduled Date',
-    total: 'Total Estimate'
+    total: 'Total Estimate',
+    payment: 'Payment Method'
 };
 
 function escapeHtml(str) {
@@ -350,12 +351,13 @@ function buildFleetUsageMap(orders = cachedOrders, blocks = cachedBlockedDates) 
         .filter(o => ['pending', 'confirmed'].includes(o.status) && o.details?.date)
         .forEach(o => {
             const start = o.details.date;
+            const truckUnits = Math.max(1, parseInt(o.truckUnits, 10) || 1);
             if (o.type === 'supply') {
                 ensureDate(start);
-                usage[start].trucks += 1;
+                usage[start].trucks += truckUnits;
             } else if (o.type === 'hauling') {
                 ensureDate(start);
-                usage[start].trucks += 1;
+                usage[start].trucks += truckUnits;
                 if (o.details.hasBackhoe) usage[start].backhoes += 1;
             } else if (o.type === 'rental') {
                 const days = Math.max(1, parseInt(o.details.days || 1, 10));
@@ -366,7 +368,7 @@ function buildFleetUsageMap(orders = cachedOrders, blocks = cachedBlockedDates) 
                 }
                 if (o.details.hasHaul) {
                     ensureDate(start);
-                    usage[start].trucks += 1;
+                    usage[start].trucks += truckUnits;
                 }
             }
         });
@@ -473,11 +475,11 @@ function renderFleetUtilizationStrip(usageOverride = null) {
                 </div>
                 <div class="fleet-metric-list">
                     <div class="fleet-metric-row">
-                        <span class="fleet-metric-name">🚚 ${truckLabel}</span>
+                        <span class="fleet-metric-name">${truckLabel}</span>
                         <span class="${getPillClass(remTrucks, maxTrucks)}">${remTrucks}/${maxTrucks}</span>
                     </div>
                     <div class="fleet-metric-row">
-                        <span class="fleet-metric-name">🚜 ${backhoeLabel}</span>
+                        <span class="fleet-metric-name">${backhoeLabel}</span>
                         <span class="${getPillClass(remBackhoes, maxBackhoes)}">${remBackhoes}/${maxBackhoes}</span>
                     </div>
                 </div>
@@ -600,14 +602,20 @@ window.exportOrdersCsv = function() {
     const endRow = startRow + rowsSource.length - 1;
 
     const statusStyles = {
-        completed: 'background:#DCFCE7; color:#166534; font-weight:bold;',
-        confirmed: 'background:#DBEAFE; color:#1E40AF; font-weight:bold;',
+        completed: 'background:#EEF2FA; color:#1E3577; font-weight:bold;',
+        confirmed: 'background:#DCFCE7; color:#166534; font-weight:bold;',
         pending:   'background:#FEF3C7; color:#92400E; font-weight:bold;',
         cancelled: 'background:#FEE2E2; color:#991B1B; font-weight:bold;'
     };
 
     const colWidths = [115, 95, 95, 105, 165, 110, 145, 230, 130, 175, 135, 70, 120, 180];
     const colGroup = `<colgroup>${colWidths.map(w => `<col width="${w}">`).join('')}</colgroup>`;
+
+    // Customer text starting with = + - @ would otherwise run as a spreadsheet formula
+    const cellText = (value) => {
+        const text = String(value ?? '');
+        return escapeHtml(/^\s*[=+\-@]/.test(text) ? `'${text}` : text);
+    };
 
     const bodyRows = rowsSource.map((o, idx) => {
         const bg = idx % 2 === 1 ? '#F8FAFC' : '#FFFFFF';
@@ -622,20 +630,20 @@ window.exportOrdersCsv = function() {
 
         return `
             <tr style="background:${bg};">
-                <td style="border:1px solid #CBD5E1; padding:6px 8px; font-weight:bold; color:#1E1B4B;">${escapeHtml(o.ticketId || o.id || '')}</td>
+                <td style="border:1px solid #CBD5E1; padding:6px 8px; font-weight:bold; color:#152659;">${escapeHtml(o.ticketId || o.id || '')}</td>
                 <td style="border:1px solid #CBD5E1; padding:6px 8px; text-align:center; ${badgeStyle}">${escapeHtml(statusKey.toUpperCase())}</td>
                 <td style="border:1px solid #CBD5E1; padding:6px 8px; text-transform:capitalize;">${escapeHtml(o.type || '')}</td>
                 <td style="border:1px solid #CBD5E1; padding:6px 8px; text-align:center;">${escapeHtml(o.details?.date || '')}</td>
-                <td style="border:1px solid #CBD5E1; padding:6px 8px; white-space:normal;">${escapeHtml(o.customer?.name || '')}</td>
-                <td style="border:1px solid #CBD5E1; padding:6px 8px; mso-number-format:'\\@';">${escapeHtml(o.customer?.phone || '')}</td>
-                <td style="border:1px solid #CBD5E1; padding:6px 8px; white-space:normal;">${escapeHtml(o.details?.brgy || '')}</td>
-                <td style="border:1px solid #CBD5E1; padding:6px 8px; white-space:normal;">${escapeHtml(o.customer?.address || '')}</td>
-                <td style="border:1px solid #CBD5E1; padding:6px 8px; white-space:normal;">${escapeHtml(o.driver || 'Unassigned')}</td>
-                <td style="border:1px solid #CBD5E1; padding:6px 8px; white-space:normal;">${escapeHtml(spec)}</td>
+                <td style="border:1px solid #CBD5E1; padding:6px 8px; white-space:normal;">${cellText(o.customer?.name || '')}</td>
+                <td style="border:1px solid #CBD5E1; padding:6px 8px; mso-number-format:'\\@';">${cellText(o.customer?.phone || '')}</td>
+                <td style="border:1px solid #CBD5E1; padding:6px 8px; white-space:normal;">${cellText(o.details?.brgy || '')}</td>
+                <td style="border:1px solid #CBD5E1; padding:6px 8px; white-space:normal;">${cellText(o.customer?.address || '')}</td>
+                <td style="border:1px solid #CBD5E1; padding:6px 8px; white-space:normal;">${cellText(o.driver || 'Unassigned')}</td>
+                <td style="border:1px solid #CBD5E1; padding:6px 8px; white-space:normal;">${cellText(spec)}</td>
                 <td style="border:1px solid #CBD5E1; padding:6px 8px;">${escapeHtml(qtyOrDays)}</td>
                 <td style="border:1px solid #CBD5E1; padding:6px 8px; text-align:center; font-weight:bold;">${units}</td>
                 <td style="border:1px solid #CBD5E1; padding:6px 8px; text-align:right; font-weight:bold; mso-number-format:'\\₱\\#\\,\\#\\#0\\.00';">${amount}</td>
-                <td style="border:1px solid #CBD5E1; padding:6px 8px; white-space:normal;">${escapeHtml(o.customer?.notes || '')}</td>
+                <td style="border:1px solid #CBD5E1; padding:6px 8px; white-space:normal;">${cellText(o.customer?.notes || '')}</td>
             </tr>
         `;
     }).join('');
@@ -654,12 +662,12 @@ window.exportOrdersCsv = function() {
             <table border="0" cellspacing="0" cellpadding="0">
                 ${colGroup}
                 <tr>
-                    <td colspan="14" style="background:#2E1065; color:#FFFFFF; font-size:14pt; font-weight:bold; padding:10px 12px;">
-                        GBC DAVAO — DISPATCH &amp; REVENUE REPORT
+                    <td colspan="14" style="background:#1E3577; color:#FFFFFF; font-size:14pt; font-weight:bold; padding:10px 12px;">
+                        GBC SAND AND GRAVEL SUPPLY — DISPATCH &amp; REVENUE REPORT
                     </td>
                 </tr>
                 <tr>
-                    <td colspan="14" style="background:#4C1D95; color:#E9D5FF; font-size:9pt; padding:5px 12px;">
+                    <td colspan="14" style="background:#152659; color:#C7D2FE; font-size:9pt; padding:5px 12px;">
                         Exported on ${escapeHtml(stamp)} • Purok 8, Waan, Davao City
                     </td>
                 </tr>
@@ -667,12 +675,12 @@ window.exportOrdersCsv = function() {
 
                 <!-- Summary & Live Calculation Block -->
                 <tr>
-                    <td colspan="2" style="background:#1E1B4B; color:#FFFFFF; font-weight:bold; padding:6px 8px; border:1px solid #1E1B4B;">REVENUE SUMMARY</td>
-                    <td style="background:#1E1B4B; color:#FFFFFF; font-weight:bold; padding:6px 8px; border:1px solid #1E1B4B; text-align:right;">AMOUNT (PHP)</td>
-                    <td style="background:#1E1B4B; color:#FFFFFF; font-weight:bold; padding:6px 8px; border:1px solid #1E1B4B; text-align:center;">TICKETS</td>
+                    <td colspan="2" style="background:#152659; color:#FFFFFF; font-weight:bold; padding:6px 8px; border:1px solid #152659;">REVENUE SUMMARY</td>
+                    <td style="background:#152659; color:#FFFFFF; font-weight:bold; padding:6px 8px; border:1px solid #152659; text-align:right;">AMOUNT (PHP)</td>
+                    <td style="background:#152659; color:#FFFFFF; font-weight:bold; padding:6px 8px; border:1px solid #152659; text-align:center;">TICKETS</td>
                     <td></td>
-                    <td colspan="2" style="background:#1E1B4B; color:#FFFFFF; font-weight:bold; padding:6px 8px; border:1px solid #1E1B4B;">OPERATIONS SUMMARY</td>
-                    <td style="background:#1E1B4B; color:#FFFFFF; font-weight:bold; padding:6px 8px; border:1px solid #1E1B4B; text-align:right;">TOTAL</td>
+                    <td colspan="2" style="background:#152659; color:#FFFFFF; font-weight:bold; padding:6px 8px; border:1px solid #152659;">OPERATIONS SUMMARY</td>
+                    <td style="background:#152659; color:#FFFFFF; font-weight:bold; padding:6px 8px; border:1px solid #152659; text-align:right;">TOTAL</td>
                     <td colspan="6"></td>
                 </tr>
                 <tr>
@@ -680,8 +688,8 @@ window.exportOrdersCsv = function() {
                     <td style="background:#ECFDF5; color:#065F46; font-weight:bold; padding:6px 8px; border:1px solid #CBD5E1; text-align:right; mso-number-format:'\\₱\\#\\,\\#\\#0\\.00';">=SUMIF(B${startRow}:B${endRow},"COMPLETED",M${startRow}:M${endRow})</td>
                     <td style="background:#ECFDF5; color:#065F46; font-weight:bold; padding:6px 8px; border:1px solid #CBD5E1; text-align:center;">=COUNTIF(B${startRow}:B${endRow},"COMPLETED")</td>
                     <td></td>
-                    <td colspan="2" style="background:#F5F3FF; color:#2E1065; font-weight:bold; padding:6px 8px; border:1px solid #CBD5E1;">Active Revenue (Excl. Cancelled)</td>
-                    <td style="background:#F5F3FF; color:#2E1065; font-weight:bold; padding:6px 8px; border:1px solid #CBD5E1; text-align:right; mso-number-format:'\\₱\\#\\,\\#\\#0\\.00';">=SUMIF(B${startRow}:B${endRow},"&lt;&gt;CANCELLED",M${startRow}:M${endRow})</td>
+                    <td colspan="2" style="background:#EEF2FA; color:#1E3577; font-weight:bold; padding:6px 8px; border:1px solid #CBD5E1;">Active Revenue (Excl. Cancelled)</td>
+                    <td style="background:#EEF2FA; color:#1E3577; font-weight:bold; padding:6px 8px; border:1px solid #CBD5E1; text-align:right; mso-number-format:'\\₱\\#\\,\\#\\#0\\.00';">=SUMIF(B${startRow}:B${endRow},"&lt;&gt;CANCELLED",M${startRow}:M${endRow})</td>
                     <td colspan="6"></td>
                 </tr>
                 <tr>
@@ -689,8 +697,8 @@ window.exportOrdersCsv = function() {
                     <td style="background:#EFF6FF; color:#1E40AF; font-weight:bold; padding:6px 8px; border:1px solid #CBD5E1; text-align:right; mso-number-format:'\\₱\\#\\,\\#\\#0\\.00';">=SUMIF(B${startRow}:B${endRow},"CONFIRMED",M${startRow}:M${endRow})</td>
                     <td style="background:#EFF6FF; color:#1E40AF; font-weight:bold; padding:6px 8px; border:1px solid #CBD5E1; text-align:center;">=COUNTIF(B${startRow}:B${endRow},"CONFIRMED")</td>
                     <td></td>
-                    <td colspan="2" style="background:#F5F3FF; color:#2E1065; font-weight:bold; padding:6px 8px; border:1px solid #CBD5E1;">Active Loads / Rental Days</td>
-                    <td style="background:#F5F3FF; color:#2E1065; font-weight:bold; padding:6px 8px; border:1px solid #CBD5E1; text-align:right;">=SUMIF(B${startRow}:B${endRow},"&lt;&gt;CANCELLED",L${startRow}:L${endRow})</td>
+                    <td colspan="2" style="background:#EEF2FA; color:#1E3577; font-weight:bold; padding:6px 8px; border:1px solid #CBD5E1;">Active Loads / Rental Days</td>
+                    <td style="background:#EEF2FA; color:#1E3577; font-weight:bold; padding:6px 8px; border:1px solid #CBD5E1; text-align:right;">=SUMIF(B${startRow}:B${endRow},"&lt;&gt;CANCELLED",L${startRow}:L${endRow})</td>
                     <td colspan="6"></td>
                 </tr>
                 <tr>
@@ -707,36 +715,36 @@ window.exportOrdersCsv = function() {
 
                 <!-- Main Table Header (Row 9) -->
                 <tr>
-                    <th style="background:#059669; color:#FFFFFF; padding:8px; border:1px solid #047857; text-align:left;">Ticket ID</th>
-                    <th style="background:#059669; color:#FFFFFF; padding:8px; border:1px solid #047857; text-align:center;">Status</th>
-                    <th style="background:#059669; color:#FFFFFF; padding:8px; border:1px solid #047857; text-align:left;">Service Type</th>
-                    <th style="background:#059669; color:#FFFFFF; padding:8px; border:1px solid #047857; text-align:center;">Scheduled Date</th>
-                    <th style="background:#059669; color:#FFFFFF; padding:8px; border:1px solid #047857; text-align:left;">Customer Name</th>
-                    <th style="background:#059669; color:#FFFFFF; padding:8px; border:1px solid #047857; text-align:left;">Phone</th>
-                    <th style="background:#059669; color:#FFFFFF; padding:8px; border:1px solid #047857; text-align:left;">Barangay</th>
-                    <th style="background:#059669; color:#FFFFFF; padding:8px; border:1px solid #047857; text-align:left;">Address</th>
-                    <th style="background:#059669; color:#FFFFFF; padding:8px; border:1px solid #047857; text-align:left;">Driver / Plate</th>
-                    <th style="background:#059669; color:#FFFFFF; padding:8px; border:1px solid #047857; text-align:left;">Material / Waste / Job</th>
-                    <th style="background:#059669; color:#FFFFFF; padding:8px; border:1px solid #047857; text-align:left;">Qty / Days</th>
-                    <th style="background:#059669; color:#FFFFFF; padding:8px; border:1px solid #047857; text-align:center;">Units</th>
-                    <th style="background:#059669; color:#FFFFFF; padding:8px; border:1px solid #047857; text-align:right;">Amount (PHP)</th>
-                    <th style="background:#059669; color:#FFFFFF; padding:8px; border:1px solid #047857; text-align:left;">Notes</th>
+                    <th style="background:#1E3577; color:#FFFFFF; padding:8px; border:1px solid #152659; text-align:left;">Ticket ID</th>
+                    <th style="background:#1E3577; color:#FFFFFF; padding:8px; border:1px solid #152659; text-align:center;">Status</th>
+                    <th style="background:#1E3577; color:#FFFFFF; padding:8px; border:1px solid #152659; text-align:left;">Service Type</th>
+                    <th style="background:#1E3577; color:#FFFFFF; padding:8px; border:1px solid #152659; text-align:center;">Scheduled Date</th>
+                    <th style="background:#1E3577; color:#FFFFFF; padding:8px; border:1px solid #152659; text-align:left;">Customer Name</th>
+                    <th style="background:#1E3577; color:#FFFFFF; padding:8px; border:1px solid #152659; text-align:left;">Phone</th>
+                    <th style="background:#1E3577; color:#FFFFFF; padding:8px; border:1px solid #152659; text-align:left;">Barangay</th>
+                    <th style="background:#1E3577; color:#FFFFFF; padding:8px; border:1px solid #152659; text-align:left;">Address</th>
+                    <th style="background:#1E3577; color:#FFFFFF; padding:8px; border:1px solid #152659; text-align:left;">Driver / Plate</th>
+                    <th style="background:#1E3577; color:#FFFFFF; padding:8px; border:1px solid #152659; text-align:left;">Material / Waste / Job</th>
+                    <th style="background:#1E3577; color:#FFFFFF; padding:8px; border:1px solid #152659; text-align:left;">Qty / Days</th>
+                    <th style="background:#1E3577; color:#FFFFFF; padding:8px; border:1px solid #152659; text-align:center;">Units</th>
+                    <th style="background:#1E3577; color:#FFFFFF; padding:8px; border:1px solid #152659; text-align:right;">Amount (PHP)</th>
+                    <th style="background:#1E3577; color:#FFFFFF; padding:8px; border:1px solid #152659; text-align:left;">Notes</th>
                 </tr>
 
                 ${bodyRows}
 
                 <!-- Bottom Totals Row -->
                 <tr>
-                    <td colspan="11" style="background:#2E1065; color:#FFFFFF; font-weight:bold; padding:8px 10px; border:1px solid #2E1065; text-align:right;">
+                    <td colspan="11" style="background:#1E3577; color:#FFFFFF; font-weight:bold; padding:8px 10px; border:1px solid #1E3577; text-align:right;">
                         ACTIVE TOTAL (EXCLUDING CANCELLED)
                     </td>
-                    <td style="background:#2E1065; color:#34D399; font-weight:bold; padding:8px; border:1px solid #2E1065; text-align:center;">
+                    <td style="background:#1E3577; color:#FFFFFF; font-weight:bold; padding:8px; border:1px solid #1E3577; text-align:center;">
                         =SUMIF(B${startRow}:B${endRow},"&lt;&gt;CANCELLED",L${startRow}:L${endRow})
                     </td>
-                   <td style="background:#2E1065; color:#34D399; font-weight:bold; padding:8px; border:1px solid #2E1065; text-align:right; mso-number-format:'\\₱\\#\\,\\#\\#0\\.00';">
+                   <td style="background:#1E3577; color:#FFFFFF; font-weight:bold; padding:8px; border:1px solid #1E3577; text-align:right; mso-number-format:'\\₱\\#\\,\\#\\#0\\.00';">
                     =SUMIF(B${startRow}:B${endRow},"&lt;&gt;CANCELLED",M${startRow}:M${endRow})
                 </td>
-                <td style="background:#2E1065; color:#DDD6FE; font-size:8.5pt; padding:8px; border:1px solid #2E1065; mso-number-format:'\\₱\\#\\,\\#\\#0\\.00';">
+                <td style="background:#1E3577; color:#C7D2FE; font-size:8.5pt; padding:8px; border:1px solid #1E3577; mso-number-format:'\\₱\\#\\,\\#\\#0\\.00';">
                     =SUM(M${startRow}:M${endRow})
                 </td>
                 </tr>
@@ -749,18 +757,25 @@ window.exportOrdersCsv = function() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.setAttribute('download', `gbc-davao-orders-${stamp}.xls`);
+    link.setAttribute('download', `gbc-orders-${stamp}.xls`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
 };
-window.editOrderQuote = function(id, currentQty, currentTotal) {
+window.editOrderQuote = function(id) {
     const order = cachedOrders.find(o => o.id === id);
+    if (!order) return;
+    const isRental = order.type === 'rental';
+    const qtyInput = document.getElementById('edit-order-qty');
+    document.getElementById('edit-qty-label').textContent = isRental ? 'Rental Duration (Days)' : 'Verified Number of Loads';
+    if (isRental) qtyInput.max = 14;
+    else qtyInput.removeAttribute('max');
+
     document.getElementById('edit-order-id').value = id;
-    document.getElementById('edit-order-qty').value = currentQty || 1;
-    document.getElementById('edit-order-total').value = currentTotal || '₱0';
-    document.getElementById('edit-order-date').value = order?.details?.date || '';
+    qtyInput.value = (isRental ? order.details?.days : order.details?.qty) || 1;
+    document.getElementById('edit-order-total').value = order.details?.total || '₱0';
+    document.getElementById('edit-order-date').value = order.details?.date || '';
 
     const matGroup = document.getElementById('edit-material-group');
     const matInput = document.getElementById('edit-order-material');
@@ -972,7 +987,7 @@ const driverHtml = o.status === 'confirmed' ? `
         ` : '';
         const waPhone = (o.customer?.phone || '').replace(/^0/, '63');
         const waMsg = encodeURIComponent(
-            `Hello ${o.customer?.name || ''}! Your GBC Davao booking (${o.ticketId}) for ${o.details?.date || 'your scheduled date'} is CONFIRMED. Total Est: ${o.details?.total || ''}. Thank you!`
+            `Hello ${o.customer?.name || ''}! Your GBC Sand and Gravel Supply booking (${o.ticketId}) for ${o.details?.date || 'your scheduled date'} is CONFIRMED. Total Est: ${o.details?.total || ''}. Thank you!`
         );
 
         return `
@@ -992,13 +1007,13 @@ const driverHtml = o.status === 'confirmed' ? `
                         <p><strong>${escapeHtml(o.customer?.name)}</strong> • <a href="tel:${escapeHtml(o.customer?.phone)}">${escapeHtml(o.customer?.phone)}</a></p>
                         <p>${escapeHtml(o.customer?.address)}</p>
                         ${o.customer?.notes ? `<p class="muted-note">Note: ${escapeHtml(o.customer.notes)}</p>` : ''}
-                        ${sanitizeUrl(o.location?.mapUrl) ? `<p style="margin-top:4px;"><a href="${sanitizeUrl(o.location.mapUrl)}" target="_blank" rel="noopener" style="color:var(--purple-main); font-weight:700; font-size:0.83rem;">📍 Open Pinned Location</a></p>` : ''}
+                        ${sanitizeUrl(o.location?.mapUrl) ? `<p style="margin-top:4px;"><a href="${sanitizeUrl(o.location.mapUrl)}" target="_blank" rel="noopener" class="map-link">📍 Open Pinned Location</a></p>` : ''}
                     </div>
 
                     <div>
                         <div class="order-col-label">Dispatch &amp; Quote Details</div>
                         <ul class="order-details-list">${detailItems}</ul>
-                        <p style="margin-top:6px;"><strong>Payment Ref:</strong> ${o.paymentRef ? `<span style="color:var(--green-hover); font-weight:700;">${escapeHtml(o.paymentRef)}</span>` : `<span class="muted-note">None saved yet</span>`}</p>
+                        <p style="margin-top:6px;"><strong>Payment Ref:</strong> ${o.paymentRef ? `<span class="paid-ref">${escapeHtml(o.paymentRef)}</span>` : `<span class="muted-note">None saved yet</span>`}</p>
                     </div>
                 </div>
 
@@ -1007,10 +1022,10 @@ const driverHtml = o.status === 'confirmed' ? `
 
                 <div class="order-actions-bar">
                     ${o.status === 'pending' ? `<button class="btn btn-primary" style="flex:1;" onclick="updateStatus('${escapeHtml(o.id)}', 'confirmed')">Confirm</button>` : ''}
-                    ${o.status === 'confirmed' ? `<button class="btn btn-whatsapp" style="flex:1;" onclick="updateStatus('${escapeHtml(o.id)}', 'completed')">Complete</button>` : ''}
+                    ${o.status === 'confirmed' ? `<button class="btn btn-primary" style="flex:1;" onclick="updateStatus('${escapeHtml(o.id)}', 'completed')">Complete</button>` : ''}
                     ${o.status === 'confirmed' && waPhone ? `<a href="https://wa.me/${escapeHtml(waPhone)}?text=${waMsg}" target="_blank" rel="noopener" class="btn btn-secondary" style="flex:1; text-decoration:none;">WhatsApp</a>` : ''}
-                    ${(o.status === 'pending' || o.status === 'confirmed') && o.type !== 'rental' ? `<button class="btn btn-purple-outline" onclick="editOrderQuote('${escapeHtml(o.id)}', '${escapeHtml(o.details?.qty || 1)}', '${escapeHtml(o.details?.total || '')}')">Edit Qty/₱</button>` : ''}
-                    ${o.status !== 'completed' && o.status !== 'cancelled' ? `<button class="btn btn-secondary" style="flex:1;" onclick="updateStatus('${escapeHtml(o.id)}', 'cancelled')">Cancel</button>` : ''}
+                    ${(o.status === 'pending' || o.status === 'confirmed') ? `<button class="btn btn-purple-outline" onclick="editOrderQuote('${escapeHtml(o.id)}')">${o.type === 'rental' ? 'Edit Date/₱' : 'Edit Qty/₱'}</button>` : ''}
+                    ${o.status !== 'completed' && o.status !== 'cancelled' ? `<button class="btn btn-danger" style="flex:1;" onclick="updateStatus('${escapeHtml(o.id)}', 'cancelled')">Cancel</button>` : ''}
                 </div>
             </div>
         `;

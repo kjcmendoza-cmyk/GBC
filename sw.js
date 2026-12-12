@@ -1,24 +1,36 @@
-const CACHE_NAME = 'gbc-davao-v41';
-const ASSETS = [
+const CACHE_NAME = 'gbc-davao-v43';
+
+// The app cannot run without these; install fails (and retries later) if one is missing.
+const CORE_ASSETS = [
   './',
   './index.html',
-  './admin.html',
-  './styles.css?v=12',
+  './styles.css?v=13',
   './app.js',
-  './admin.js',
   './davao-data.js',
-  './firebase-config.js',
-  './manifest.json'
+  './firebase-config.js'
 ];
+
+// Nice to have offline; a missing file here never blocks installation.
+const OPTIONAL_ASSETS = [
+  './admin.html',
+  './admin.js',
+  './manifest.json',
+  './gcash-qr.png',
+  './images/washed-sand.jpg',
+  './images/crushed-gravel.jpg',
+  './images/escombro.jpg',
+  './images/komatsu-pc30.jpg'
+];
+
+const fresh = url => new Request(url, { cache: 'reload' });
 
 self.addEventListener('install', event => {
   self.skipWaiting();
   event.waitUntil(
-    caches.open(CACHE_NAME).then(cache =>
-      Promise.all(
-        ASSETS.map(url => cache.add(new Request(url, { cache: 'reload' })))
-      )
-    )
+    caches.open(CACHE_NAME).then(async cache => {
+      await cache.addAll(CORE_ASSETS.map(fresh));
+      await Promise.allSettled(OPTIONAL_ASSETS.map(url => cache.add(fresh(url))));
+    })
   );
 });
 
@@ -31,7 +43,6 @@ self.addEventListener('activate', event => {
 });
 
 self.addEventListener('fetch', event => {
-  // Only cache same-origin GET requests; let Firebase, map tiles, and geocoding pass straight through
   if (event.request.method !== 'GET' || !event.request.url.startsWith(self.location.origin)) {
     return;
   }

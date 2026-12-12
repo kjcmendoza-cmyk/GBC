@@ -65,11 +65,13 @@ function getOrderSlotRequests(order) {
     }
     const start = order.details.date;
     const slots = [];
+    // truckUnits is what was actually reserved. Older bookings have no field and reserved 1.
+    const truckUnits = Math.max(1, parseInt(order.truckUnits, 10) || 1);
 
     if (order.type === 'supply') {
-        slots.push({ date: start, resource: 'truck', count: 1 });
+        slots.push({ date: start, resource: 'truck', count: truckUnits });
     } else if (order.type === 'hauling') {
-        slots.push({ date: start, resource: 'truck', count: 1 });
+        slots.push({ date: start, resource: 'truck', count: truckUnits });
         if (order.details.hasBackhoe) {
             slots.push({ date: start, resource: 'backhoe', count: 1 });
         }
@@ -79,7 +81,7 @@ function getOrderSlotRequests(order) {
             slots.push({ date: addDaysToDateStr(start, i), resource: 'backhoe', count: 1 });
         }
         if (order.details.hasHaul) {
-            slots.push({ date: start, resource: 'truck', count: 1 });
+            slots.push({ date: start, resource: 'truck', count: truckUnits });
         }
     }
     return slots;
@@ -282,7 +284,12 @@ async updateOrderDetails(id, newQty, newTotal, newMaterial = null, newDate = nul
             const idx = orders.findIndex(o => o.id === id);
             if (idx > -1 && orders[idx].details) {
                 const oldSlots = getOrderSlotRequests(orders[idx]);
-                orders[idx].details.qty = newQty;
+                if (orders[idx].type === 'rental') {
+                    orders[idx].details.days = newQty;
+                } else {
+                    orders[idx].details.qty = newQty;
+                    orders[idx].truckUnits = newQty;
+                }
                 orders[idx].details.total = newTotal;
                 orders[idx].totalAmount = totalAmount;
                 if (newMaterial !== null) orders[idx].details.material = newMaterial;
@@ -308,11 +315,14 @@ async updateOrderDetails(id, newQty, newTotal, newMaterial = null, newDate = nul
             const existingOrder = bookingSnap.data();
             const currentAvail = availSnap.exists() ? availSnap.data() : {};
 
+            const isRental = existingOrder.type === 'rental';
+            const qtyField = isRental ? 'days' : 'qty';
             const updatedOrder = {
                 ...existingOrder,
+                ...(isRental ? {} : { truckUnits: newQty }),
                 details: {
                     ...(existingOrder.details || {}),
-                    qty: newQty,
+                    [qtyField]: newQty,
                     total: newTotal,
                     ...(newMaterial !== null ? { material: newMaterial } : {}),
                     ...(newDate ? { date: newDate } : {})
@@ -324,9 +334,10 @@ async updateOrderDetails(id, newQty, newTotal, newMaterial = null, newDate = nul
             const dateUpdates = buildUpdatedAvailabilityDates(currentAvail, oldSlots, newSlots);
 
             const bookingUpdates = {
-                "details.qty": newQty,
+                [`details.${qtyField}`]: newQty,
                 "details.total": newTotal,
-                totalAmount
+                totalAmount,
+                ...(isRental ? {} : { truckUnits: newQty })
             };
             if (newMaterial !== null) bookingUpdates["details.material"] = newMaterial;
             if (newDate) bookingUpdates["details.date"] = newDate;
@@ -363,13 +374,6 @@ subscribeOrders(callback, onError, maxResults = 100) {
         return snap.exists() ? snap.data() : {};
     },
 
-    async saveAvailability(availabilityMap) {
-        if (DEMO_MODE) {
-            localStorage.setItem('gbc_availability', JSON.stringify(availabilityMap));
-            return;
-        }
-        await setDoc(doc(db, "settings", "availability"), availabilityMap);
-    },
     subscribeAvailability(callback) {
         if (DEMO_MODE) {
             callback(JSON.parse(localStorage.getItem('gbc_availability') || '{}'));

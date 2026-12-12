@@ -61,12 +61,13 @@ brgySelects.forEach(select => {
     const matGrid = document.getElementById('material-list');
     const availableMaterials = appData.materials.filter(m => m.inStock);
 
-    if (availableMaterials.length === 0) {
-        matGrid.innerHTML = `<p class="sub-text">All materials are currently out of stock. Please call dispatch for updates.</p>`;
+    const firstAvailableId = availableMaterials[0]?.id;
+    appData.materials.forEach(m => {
+        state.materialQtys[m.id] = m.id === firstAvailableId ? 1 : 0;
+    });
+    if (appData.materials.length === 0) {
+        matGrid.innerHTML = `<p class="sub-text">No materials are listed right now. Please call dispatch for updates.</p>`;
     } else {
-        availableMaterials.forEach((m, i) => {
-            state.materialQtys[m.id] = i === 0 ? 1 : 0;
-        });
         renderMaterialCards();
     }
 
@@ -81,10 +82,7 @@ brgySelects.forEach(select => {
 
         const warnEl = document.createElement('small');
         warnEl.id = `${id}-warning`;
-        warnEl.style.display = 'none';
-        warnEl.style.color = '#B91C1C';
-        warnEl.style.fontWeight = '600';
-        warnEl.style.marginTop = '0.3rem';
+        warnEl.className = 'date-warning-text';
         input.parentElement.appendChild(warnEl);
     });
 
@@ -93,6 +91,36 @@ brgySelects.forEach(select => {
     calcSupply();
     calcHauling();
     calcRental();
+}
+
+function escapeHtml(str) {
+    return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+// Loads requested on a tab = dump truck slots that booking needs
+function getRequestedTruckLoads(tab) {
+    if (tab === 'supply') {
+        return getSelectedMaterials().reduce((sum, item) => sum + item.qty, 0);
+    }
+    const inputId = tab === 'hauling' ? 'hauling-qty' : 'rental-haul-qty';
+    return Math.max(1, parseInt(document.getElementById(inputId)?.value, 10) || 1);
+}
+
+function conflictMessage(c) {
+    const resName = c.resource === 'backhoe' ? 'PC30 Backhoe' : 'Dump Truck';
+    if (c.resource === 'truck' && c.need > c.max) {
+        return `We can schedule up to ${c.max} truck load${c.max > 1 ? 's' : ''} per day. For ${c.need} loads, please split the order or call dispatch.`;
+    }
+    if (c.resource === 'truck' && c.remaining > 0) {
+        return `Only ${c.remaining} truck load${c.remaining > 1 ? 's' : ''} left on ${c.date}. Reduce your loads or choose another date.`;
+    }
+    const reason = c.notes ? ` (${c.notes})` : '';
+    return `${resName} is unavailable on ${c.date}${reason}. Please choose another date.`;
 }
 
 function addDaysToDateStr(dateStr, daysToAdd) {
@@ -129,23 +157,24 @@ function getBlockedConflict(tab) {
 
     for (const check of checks) {
         const dayUsage = availability[check.date] || {};
-        if (check.resource === 'backhoe') {
-            const fullBlock = dayUsage.fullBlockBackhoe || blockedDates.some(
-                b => b.date === check.date && b.resource === 'backhoe' && (!b.units || b.units === 'all')
-            );
-            const used = dayUsage.backhoes || 0;
-            if (fullBlock || used >= maxBackhoes) {
-                return { resource: 'backhoe', date: check.date, notes: dayUsage.notes?.backhoe || 'Fully booked' };
-            }
-        }
-        if (check.resource === 'truck') {
-            const fullBlock = dayUsage.fullBlockTruck || blockedDates.some(
-                b => b.date === check.date && b.resource === 'truck' && (!b.units || b.units === 'all')
-            );
-            const used = dayUsage.trucks || 0;
-            if (fullBlock || used >= maxTrucks) {
-                return { resource: 'truck', date: check.date, notes: dayUsage.notes?.truck || 'Fully booked' };
-            }
+        const isBackhoe = check.resource === 'backhoe';
+        const fullBlock = (isBackhoe ? dayUsage.fullBlockBackhoe : dayUsage.fullBlockTruck) || blockedDates.some(
+            b => b.date === check.date && b.resource === check.resource && (!b.units || b.units === 'all')
+        );
+        const used = (isBackhoe ? dayUsage.backhoes : dayUsage.trucks) || 0;
+        const max = isBackhoe ? maxBackhoes : maxTrucks;
+        const need = isBackhoe ? 1 : Math.max(1, getRequestedTruckLoads(tab));
+        const remaining = fullBlock ? 0 : Math.max(0, max - used);
+
+        if (need > remaining) {
+            return {
+                resource: check.resource,
+                date: check.date,
+                need,
+                max,
+                remaining,
+                notes: dayUsage.notes?.[check.resource] || (remaining === 0 ? 'Fully booked' : '')
+            };
         }
     }
 
@@ -158,9 +187,7 @@ function validateTabDate(tab) {
 
     const conflict = getBlockedConflict(tab);
     if (conflict) {
-        const resName = conflict.resource === 'backhoe' ? 'PC30 Backhoe' : 'Dump Truck';
-        const reason = conflict.notes ? ` (${conflict.notes})` : '';
-        warnEl.innerText = `⚠️ ${resName} is unavailable on ${conflict.date}${reason}. Please choose another date.`;
+        warnEl.innerText = `⚠️ ${conflictMessage(conflict)}`;
         warnEl.style.display = 'block';
     } else {
         warnEl.style.display = 'none';
@@ -418,7 +445,7 @@ function updatePinnedLocation(lat, lng, reverseLookup = true, presetAddress = ''
 
     if (!reverseLookup) {
         state.location = { lat, lng, address: presetAddress, mapUrl };
-        label.innerHTML = `<strong>Pinned:</strong> ${presetAddress}`;
+        label.innerHTML = `<strong>Pinned:</strong> ${escapeHtml(presetAddress)}`;
         const custAddressEl = document.getElementById('cust-address');
         if (custAddressEl) custAddressEl.value = presetAddress;
         autoMatchBarangayFee(presetAddress, lat, lng);
@@ -437,7 +464,7 @@ function updatePinnedLocation(lat, lng, reverseLookup = true, presetAddress = ''
 }
 
         state.location = { lat, lng, address: resolvedAddress, mapUrl };
-        label.innerHTML = `<strong>Pinned:</strong> ${resolvedAddress}`;
+        label.innerHTML = `<strong>Pinned:</strong> ${escapeHtml(resolvedAddress)}`;
 
         const searchInputEl = document.getElementById('map-search-input');
         if (searchInputEl) searchInputEl.value = resolvedAddress;
@@ -603,10 +630,10 @@ function attachListeners() {
 
     // Material Per-Card Steppers & Full-Card Tap (0 -> 1)
     document.getElementById('material-list').addEventListener('click', (e) => {
-        const minusBtn = e.target.closest('.mat-step-minus');
-        const plusBtn = e.target.closest('.mat-step-plus');
+        const minusBtn = e.target.closest('.mat-minus');
+        const plusBtn = e.target.closest('.mat-plus');
         const card = e.target.closest('.mat-card');
-        if (!card) return;
+        if (!card || card.classList.contains('is-out')) return;
 
         const id = (minusBtn || plusBtn || card).dataset.id;
         const current = state.materialQtys[id] || 0;
@@ -718,21 +745,28 @@ document.getElementById('rental-hauling').addEventListener('change', (e) => {
         return;
     }
 
-    Object.keys(state.materialQtys).forEach(k => { state.materialQtys[k] = 0; });
+    const wanted = result.purpose === 'concrete'
+        ? { sand: result.sandLoads, gravel: result.gravelLoads }
+        : result.purpose === 'filling'
+            ? { escombro: result.loads }
+            : { [result.purpose]: result.loads };
 
-    if (result.purpose === 'concrete') {
-        if ('sand' in state.materialQtys) state.materialQtys.sand = result.sandLoads;
-        if ('gravel' in state.materialQtys) state.materialQtys.gravel = result.gravelLoads;
-    } else if (result.purpose === 'filling') {
-        if ('escombro' in state.materialQtys) state.materialQtys.escombro = result.loads;
-    } else if (result.purpose === 'gravel') {
-        if ('gravel' in state.materialQtys) state.materialQtys.gravel = result.loads;
-    } else if (result.purpose === 'sand') {
-        if ('sand' in state.materialQtys) state.materialQtys.sand = result.loads;
+    const names = { sand: 'Washed Sand', gravel: 'Crushed Gravel', escombro: 'Filling (Escombro)' };
+    const unavailable = Object.keys(wanted)
+        .filter(id => !appData.materials.some(m => m.id === id && m.inStock))
+        .map(id => names[id] || id);
+
+    if (unavailable.length) {
+        showToast(`${unavailable.join(' and ')} ${unavailable.length > 1 ? 'are' : 'is'} out of stock. Your current selection was not changed.`);
+        return;
     }
+
+    Object.keys(state.materialQtys).forEach(k => { state.materialQtys[k] = 0; });
+    Object.assign(state.materialQtys, wanted);
 
     renderMaterialCards();
     calcSupply();
+    showToast('Estimated loads applied to your order.', 'success');
 });
 
     // Hauling Photo Compression & Preview
@@ -767,47 +801,70 @@ function toMeters(val, unit) {
     return val;
 }
 
-const MATERIAL_ICONS = {
-    sand: `<svg viewBox="0 0 36 36" fill="none"><path d="M4 27L13 13l7 8 5-5 7 11H4z" fill="#F59E0B" fill-opacity="0.28" stroke="#D97706" stroke-width="2" stroke-linejoin="round"/><circle cx="14" cy="23" r="1.2" fill="#B45309"/><circle cx="19" cy="24" r="1.2" fill="#B45309"/><circle cx="24" cy="22" r="1.2" fill="#B45309"/></svg>`,
-    gravel: `<svg viewBox="0 0 36 36" fill="none"><polygon points="11,13 17,10 21,15 16,20 10,18" fill="#64748B" fill-opacity="0.28" stroke="#475569" stroke-width="1.8" stroke-linejoin="round"/><polygon points="21,16 27,14 29,20 24,24 19,21" fill="#64748B" fill-opacity="0.38" stroke="#334155" stroke-width="1.8" stroke-linejoin="round"/><polygon points="9,21 15,20 18,26 11,27 7,24" fill="#94A3B8" fill-opacity="0.4" stroke="#475569" stroke-width="1.8" stroke-linejoin="round"/></svg>`,
-    escombro: `<svg viewBox="0 0 36 36" fill="none"><path d="M5 26c3-6 7-11 13-11s10 5 13 11H5z" fill="#78716C" fill-opacity="0.28" stroke="#57534E" stroke-width="2" stroke-linejoin="round"/><path d="M9 22h18M12 18h12" stroke="#57534E" stroke-width="1.8" stroke-linecap="round" stroke-dasharray="2 3"/></svg>`
+const MATERIAL_VISUALS = {
+  sand: {
+    photo: 'images/washed-sand.jpg',
+    fallbackClass: 'swatch-sand',
+    desc: 'Screened river sand for concrete & plastering'
+  },
+  gravel: {
+    photo: 'images/crushed-gravel.jpg',
+    fallbackClass: 'swatch-gravel',
+    desc: '3/4" crushed aggregates for slabs & footings'
+  },
+  escombro: {
+    photo: 'images/escombro.jpg',
+    fallbackClass: 'swatch-escombro',
+    desc: 'Compacting limestone fill for lot elevation'
+  }
 };
 
-const MATERIAL_META_FALLBACK = {
-    sand: { desc: 'Plastering, masonry & concrete mix', swatch: 'sand' },
-    gravel: { desc: '3/4" crushed stone for slabs & footings', swatch: 'gravel' },
-    escombro: { desc: 'Lot backfill, grading & road sub-base', swatch: 'escombro' }
-};
+function getMaterialVisual(mat) {
+  const key = `${mat.id || ''} ${mat.name || ''}`.toLowerCase();
+  if (key.includes('gravel')) return MATERIAL_VISUALS.gravel;
+  if (key.includes('escombro') || key.includes('fill')) return MATERIAL_VISUALS.escombro;
+  return MATERIAL_VISUALS.sand;
+}
 
+function buildMaterialCardHtml(mat, qty, formattedPrice) {
+  const vis = getMaterialVisual(mat);
+  const inStock = Boolean(mat.inStock);
+  const isSelected = inStock && qty > 0;
+  const name = escapeHtml(mat.name);
+  const id = escapeHtml(mat.id);
+  return `
+    <div class="mat-card ${isSelected ? 'selected' : ''} ${inStock ? '' : 'is-out'}" data-id="${id}">
+      <div class="mat-photo-wrap ${vis.fallbackClass}">
+        <img src="${escapeHtml(mat.image || vis.photo)}" alt="${name}" loading="lazy" onerror="this.style.display='none'">
+        <span class="stock-badge ${inStock ? 'is-in' : 'is-none'}">${inStock ? 'In Stock' : 'Out of Stock'}</span>
+        ${isSelected ? `
+        <span class="mat-selected-badge">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+          <span>Selected</span>
+        </span>` : ''}
+      </div>
+      <div class="mat-card-body">
+        <div class="mat-card-top">
+          <h4>${name}</h4>
+          <span class="mat-desc">${escapeHtml(mat.desc || vis.desc)}</span>
+          <p>${formattedPrice} <small>/ load</small></p>
+        </div>
+        <div class="mat-card-stepper">
+          <button type="button" class="mat-minus" data-id="${id}" aria-label="Decrease ${name}" ${inStock ? '' : 'disabled'}>&minus;</button>
+          <span>${qty} ${qty === 1 ? 'load' : 'loads'}</span>
+          <button type="button" class="mat-plus" data-id="${id}" aria-label="Increase ${name}" ${inStock ? '' : 'disabled'}>+</button>
+        </div>
+      </div>
+    </div>
+  `;
+}
 function renderMaterialCards() {
     const matGrid = document.getElementById('material-list');
-    const availableMaterials = appData.materials.filter(m => m.inStock);
 
-    matGrid.innerHTML = availableMaterials.map(m => {
-        const qty = state.materialQtys[m.id] || 0;
-        const fallback = MATERIAL_META_FALLBACK[m.id] || { desc: 'Delivered per ~3.0 cu.m. dump truck load', swatch: 'sand' };
-        const desc = m.desc || fallback.desc;
-        const swatch = m.swatch || fallback.swatch;
-        const iconSvg = MATERIAL_ICONS[swatch] || MATERIAL_ICONS.sand;
-
-        return `
-            <div class="mat-card ${qty > 0 ? 'selected' : ''}" data-id="${m.id}" role="button" tabindex="0" aria-label="${m.name}, ₱${m.price.toLocaleString()} per load">
-                ${qty > 0 ? `<span class="mat-selected-badge">&#10003; Selected</span>` : ''}
-                <div class="mat-card-header">
-                    <span class="mat-swatch swatch-${swatch}" aria-hidden="true">${iconSvg}</span>
-                    <div class="mat-card-top">
-                        <h4>${m.name}</h4>
-                        <span class="mat-desc">${desc}</span>
-                        <p>₱${m.price.toLocaleString()}<small>/load</small></p>
-                    </div>
-                </div>
-                <div class="mat-card-stepper">
-                    <button type="button" class="mat-step-minus" data-id="${m.id}" aria-label="Decrease ${m.name}">&minus;</button>
-                    <span>${qty} load${qty === 1 ? '' : 's'}</span>
-                    <button type="button" class="mat-step-plus" data-id="${m.id}" aria-label="Increase ${m.name}">+</button>
-                </div>
-            </div>
-        `;
+    matGrid.innerHTML = appData.materials.map(m => {
+        const qty = m.inStock ? (state.materialQtys[m.id] || 0) : 0;
+        const formattedPrice = `₱${Number(m.price || 0).toLocaleString('en-PH')}`;
+        return buildMaterialCardHtml(m, qty, formattedPrice);
     }).join('');
 }
 
@@ -821,11 +878,11 @@ function addCalcSectionRow() {
             <span>Section #${index}</span>
             ${index > 1 ? '<button type="button" class="btn-remove-section">Remove ×</button>' : ''}
         </div>
+        <label class="calc-qty-row">
+            <span class="calc-field-label">Identical units</span>
+            <input type="number" class="calc-qty-input calc-sec-qty" value="1" min="1" step="1">
+        </label>
         <div class="calc-section-grid">
-            <div>
-                <span class="calc-field-label">Qty (Units)</span>
-                <input type="number" class="calc-qty-input calc-sec-qty" value="1" min="1" step="1">
-            </div>
             <div>
                 <span class="calc-field-label">Length</span>
                 <div class="calc-dim-pair">
@@ -851,7 +908,7 @@ function addCalcSectionRow() {
                 </div>
             </div>
             <div>
-                <span class="calc-field-label">Depth / Thick.</span>
+                <span class="calc-field-label">Depth</span>
                 <div class="calc-dim-pair">
                     <input type="number" class="calc-sec-d" placeholder="0" step="0.01" min="0">
                     <select class="calc-sec-d-unit">
@@ -898,12 +955,11 @@ function runVolumeCalc() {
         const cementBags = Math.ceil(adjVol * 9);
 
         breakdown.innerHTML = `
-            Total Concrete${addWastage ? ' (+5% wastage)' : ''}: <strong>${adjVol.toFixed(2)} cu.m.</strong><br>
-            • Washed Sand: <strong>${sandVol.toFixed(2)} cu.m.</strong> (<strong>${sandLoads} load${sandLoads > 1 ? 's' : ''}</strong>)<br>
-            • Crushed Gravel: <strong>${gravelVol.toFixed(2)} cu.m.</strong> (<strong>${gravelLoads} load${gravelLoads > 1 ? 's' : ''}</strong>)<br>
-            <span style="display:inline-block; margin-top:4px; color:var(--text-muted); font-size:0.78rem;">
-                Hardware ref: ~<strong>${cementBags} bags</strong> of 40kg cement (at 9 bags/cu.m.)
-            </span>
+            <span class="calc-kicker">Estimated concrete${addWastage ? ' (+5% wastage)' : ''}</span>
+            <strong class="calc-volume">${adjVol.toFixed(2)} m³</strong>
+            <div class="calc-load-row"><span>Washed Sand · ${sandVol.toFixed(2)} m³</span><strong>${sandLoads} load${sandLoads > 1 ? 's' : ''}</strong></div>
+            <div class="calc-load-row"><span>Crushed Gravel · ${gravelVol.toFixed(2)} m³</span><strong>${gravelLoads} load${gravelLoads > 1 ? 's' : ''}</strong></div>
+            <span class="calc-ref">Hardware ref: ~<strong>${cementBags} bags</strong> of 40kg cement (at 9 bags/m³)</span>
         `;
         return { purpose, totalVol: adjVol, sandLoads, gravelLoads };
     }
@@ -920,8 +976,9 @@ function runVolumeCalc() {
     const loads = Math.max(1, Math.ceil(reqVol / 2.8));
 
     breakdown.innerHTML = `
-        Required (${label}): <strong>${reqVol.toFixed(2)} cu.m.</strong><br>
-        • ${targetName}: <strong>${loads} load${loads > 1 ? 's' : ''}</strong>
+        <span class="calc-kicker">Required volume (${label})</span>
+        <strong class="calc-volume">${reqVol.toFixed(2)} m³</strong>
+        <div class="calc-load-row"><span>${targetName}</span><strong>${loads} load${loads > 1 ? 's' : ''}</strong></div>
     `;
     return { purpose, totalVol: reqVol, loads };
 }
@@ -949,11 +1006,13 @@ function calcSupply() {
     document.getElementById('supply-del-fee').innerText = unitDelFee > 0 && totalLoads > 1
         ? `₱${delFee.toLocaleString()} (₱${unitDelFee.toLocaleString()} × ${totalLoads})`
         : `₱${delFee.toLocaleString()}`;
-    document.getElementById('supply-total').innerText = `₱${total.toLocaleString()}`;
-    updateMobileCheckoutBar();
+   document.getElementById('supply-total').innerText = `₱${total.toLocaleString()}`;
+    document.getElementById('supply-checkout-btn')?.classList.toggle('is-muted', totalLoads === 0);
     document.getElementById('supply-vol-estimate').innerText = totalLoads > 0
         ? `${totalLoads} Load${totalLoads > 1 ? 's' : ''} (~${(totalLoads * 2.8).toFixed(1)} – ${(totalLoads * 3.0).toFixed(1)} cu.m.)`
         : '0 Loads selected';
+    validateTabDate('supply');
+    updateMobileCheckoutBar();
 }
 
 function calcHauling() {
@@ -971,6 +1030,7 @@ function calcHauling() {
         ? `₱${locFee.toLocaleString()} (₱${unitLocFee.toLocaleString()} × ${qty})`
         : `₱${locFee.toLocaleString()}`;
     document.getElementById('hauling-total').innerText = `₱${total.toLocaleString()}`;
+    validateTabDate('hauling');
     updateMobileCheckoutBar();
 }
 
@@ -987,15 +1047,19 @@ function calcRental() {
     document.getElementById('rental-mob').innerText = `₱${mobFee.toLocaleString()}`;
     document.getElementById('rental-haul-fee').innerText = `₱${haulFee.toLocaleString()}`;
     document.getElementById('rental-total').innerText = `₱${total.toLocaleString()}`;
+    const rateEl = document.getElementById('rental-rate');
+    if (rateEl) rateEl.innerText = `₱${Number(appData.rates.backhoeDaily || 0).toLocaleString('en-PH')}`;
+    validateTabDate('rental');
     updateMobileCheckoutBar();
 }
-
 function updateMobileCheckoutBar() {
     const barTotal = document.getElementById('mobile-bar-total');
     const barMeta = document.getElementById('mobile-bar-meta');
+    const mobileBtn = document.getElementById('mobile-checkout-btn');
     if (!barTotal || !barMeta) return;
 
     const activeTarget = document.querySelector('.tab-btn.active')?.dataset.target || 'tab-supply';
+    mobileBtn?.classList.remove('is-muted');
 
     if (activeTarget === 'tab-supply') {
         const totalLoads = getSelectedMaterials().reduce((sum, item) => sum + item.qty, 0);
@@ -1003,6 +1067,8 @@ function updateMobileCheckoutBar() {
         barMeta.innerText = totalLoads > 0
             ? `${totalLoads} load${totalLoads > 1 ? 's' : ''} • Sand & Gravel`
             : 'Select a material';
+        mobileBtn?.classList.toggle('is-muted', totalLoads === 0);
+        
     } else if (activeTarget === 'tab-hauling') {
         const loads = parseInt(document.getElementById('hauling-qty').value, 10) || 1;
         barTotal.innerText = document.getElementById('hauling-total').innerText;
@@ -1052,14 +1118,14 @@ function renderReceiptCard(summaryText) {
         <div class="ticket-grid">
             ${metaRows.map(r => `
                 <div class="${r.val.length > 26 ? 'ticket-span-2' : ''}">
-                    <small>${r.key}</small>
-                    <strong>${r.val}</strong>
+                    <small>${escapeHtml(r.key)}</small>
+                    <strong>${escapeHtml(r.val)}</strong>
                 </div>
             `).join('')}
             ${paymentRef ? `
                 <div class="ticket-span-2">
                     <small>Payment Reference</small>
-                    <strong style="color: var(--green-hover);">✓ ${paymentRef}</strong>
+                    <strong class="ticket-ref">✓ ${escapeHtml(paymentRef)}</strong>
                 </div>
             ` : ''}
         </div>
@@ -1067,8 +1133,8 @@ function renderReceiptCard(summaryText) {
             <div class="ticket-items">
                 ${itemRows.map(i => `
                     <div class="ticket-item-row">
-                        <span>${i.label}</span>
-                        <strong>${i.amount}</strong>
+                        <span>${escapeHtml(i.label)}</span>
+                        <strong>${escapeHtml(i.amount)}</strong>
                     </div>
                 `).join('')}
             </div>
@@ -1076,7 +1142,7 @@ function renderReceiptCard(summaryText) {
         ${totalAmount ? `
             <div class="ticket-total-row">
                 <span>Estimated Total</span>
-                <strong>${totalAmount}</strong>
+                <strong>${escapeHtml(totalAmount)}</strong>
             </div>
         ` : ''}
     `;
@@ -1111,10 +1177,20 @@ window.prepareCheckout = async function (tab) {
 
     const conflict = validateTabDate(tab);
     if (conflict) {
-        const resName = conflict.resource === 'backhoe' ? 'PC30 Backhoe' : 'Dump Truck';
-        showToast(`Sorry, the ${resName} is unavailable on ${conflict.date}. Please select another date.`);
+        showToast(conflictMessage(conflict));
         return;
     }
+
+    const dateValue = document.getElementById(`${tab}-date`).value;
+    if (!dateValue) {
+        showToast('Please choose a preferred date.');
+        document.getElementById(`${tab}-date`).focus();
+        return;
+    }
+    const dateEl = document.getElementById('checkout-schedule-date');
+    const brgyEl = document.getElementById('checkout-schedule-brgy');
+    if (dateEl) dateEl.innerText = dateValue;
+    if (brgyEl) brgyEl.innerText = brgySelect.value;
 
     state.checkoutTab = tab;
     document.getElementById('checkout-modal').style.display = 'flex';
@@ -1128,6 +1204,7 @@ function normalizePhPhone(raw) {
     const digits = raw.replace(/\D/g, '');
     if (/^09\d{9}$/.test(digits)) return digits;
     if (/^639\d{9}$/.test(digits)) return '0' + digits.slice(2);
+    if (/^9\d{9}$/.test(digits)) return '0' + digits;
     return null;
 }
 
@@ -1137,7 +1214,7 @@ async function handleCheckoutSubmit(e) {
 
     const normalizedPhone = normalizePhPhone(document.getElementById('cust-phone').value);
     if (!normalizedPhone) {
-        showToast("Please enter a valid 11-digit Philippine mobile number (e.g., 0917 123 4567).");
+        showToast("Please enter a valid Philippine mobile number (e.g., 0917 123 4567 or 917 123 4567).");
         return;
     }
 
@@ -1148,9 +1225,8 @@ async function handleCheckoutSubmit(e) {
         await refreshLiveAvailability();
         const conflict = validateTabDate(state.checkoutTab);
         if (conflict) {
-            const resName = conflict.resource === 'backhoe' ? 'PC30 Backhoe' : 'Dump Truck';
             closeModal('checkout-modal');
-            showToast(`Sorry, the ${resName} was just booked for ${conflict.date}. Please choose another date.`);
+            showToast(conflictMessage(conflict));
             return;
         }
 
@@ -1181,8 +1257,13 @@ async function handleCheckoutSubmit(e) {
             status: 'pending',
             type: state.checkoutTab
         };
+        const payment = document.querySelector('input[name="payment-method"]:checked')?.value || 'GCash';
 
-        let summaryText = `*GBC ORDER TICKET: ${ticketId}*\nName: ${cust.name}\nPhone: ${cust.phone}\nAddress: ${cust.address}\n\n*ORDER DETAILS:*\n`;
+        // Textarea line breaks would be misread as separate receipt rows
+        const addressLine = cust.address.replace(/\s*[\r\n]+\s*/g, ', ');
+        const notesLine = cust.notes.replace(/\s*[\r\n]+\s*/g, ' ');
+
+        let summaryText = `*GBC ORDER TICKET: ${ticketId}*\nName: ${cust.name}\nPhone: ${cust.phone}\nAddress: ${addressLine}\n\n*ORDER DETAILS:*\n`;
 
         if (state.checkoutTab === 'supply') {
             const selected = getSelectedMaterials();
@@ -1227,16 +1308,21 @@ async function handleCheckoutSubmit(e) {
             summaryText += `Service: Equipment Rental\nUnit: PC30 Backhoe\nJob: ${job}\nDays: ${days}\nHauling Added: ${haulText}\nBarangay: ${brgy}\nStart Date: ${date}\n*Total Est: ${total}*`;
         }
 
-        if (cust.notes) summaryText += `\n\nNotes: ${cust.notes}`;
+        orderData.details.payment = payment;
+        summaryText = summaryText.replace('\n*Total Est', `\nPayment: ${payment}\n*Total Est`);
+        if (notesLine) summaryText += `\n\nNotes: ${notesLine}`;
         if (state.location.mapUrl) summaryText += `\n📍 Map Pin: ${state.location.mapUrl}`;
 
         // Build slot requests for this booking
         const slotRequests = [];
         const start = orderData.details.date;
+        const loads = Math.max(1, parseInt(orderData.details.qty, 10) || 1);
         if (state.checkoutTab === 'supply') {
-            slotRequests.push({ date: start, resource: 'truck', count: 1 });
+            orderData.truckUnits = loads;
+            slotRequests.push({ date: start, resource: 'truck', count: loads });
         } else if (state.checkoutTab === 'hauling') {
-            slotRequests.push({ date: start, resource: 'truck', count: 1 });
+            orderData.truckUnits = loads;
+            slotRequests.push({ date: start, resource: 'truck', count: loads });
             if (orderData.details.hasBackhoe) {
                 slotRequests.push({ date: start, resource: 'backhoe', count: 1 });
             }
@@ -1246,7 +1332,9 @@ async function handleCheckoutSubmit(e) {
                 slotRequests.push({ date: addDaysToDateStr(start, i), resource: 'backhoe', count: 1 });
             }
             if (orderData.details.hasHaul) {
-                slotRequests.push({ date: start, resource: 'truck', count: 1 });
+                const haulLoads = Math.max(1, orderData.details.haulQty || 1);
+                orderData.truckUnits = haulLoads;
+                slotRequests.push({ date: start, resource: 'truck', count: haulLoads });
             }
         }
 
@@ -1273,6 +1361,8 @@ async function handleCheckoutSubmit(e) {
         closeModal('checkout-modal');
         document.getElementById('receipt-ticket').innerText = ticketId;
         renderReceiptCard(summaryText);
+        const qrBox = document.getElementById('qr-payment-box');
+        if (qrBox) qrBox.style.display = payment === 'GCash' ? 'block' : 'none';
         document.getElementById('receipt-modal').style.display = 'flex';
 
         // Upgrade #2: Download Official Quote as PNG
@@ -1390,7 +1480,7 @@ function downloadQuoteImage(ticketId, summaryText) {
     const headerHeight = 165;
     const footerHeight = 105;
     const lineHeight = 32;
-    const height = headerHeight + wrappedLines.length * lineHeight + footerHeight + 50;
+    const height = headerHeight + wrappedLines.length * lineHeight + footerHeight + 110;
 
     canvas.width = width;
     canvas.height = height;
@@ -1400,25 +1490,25 @@ function downloadQuoteImage(ticketId, summaryText) {
     ctx.fillRect(0, 0, width, height);
 
     // Top Brand Banner
-    ctx.fillStyle = '#2E1065';
+    ctx.fillStyle = '#1E3577';
     ctx.fillRect(0, 0, width, headerHeight);
 
-    ctx.fillStyle = '#34D399';
+    ctx.fillStyle = '#FFFFFF';
     ctx.font = '800 34px "Segoe UI", sans-serif';
-    ctx.fillText('GBC DAVAO', padding, 62);
+    ctx.fillText('GBC SAND AND GRAVEL SUPPLY', padding, 62);
 
     ctx.fillStyle = '#FFFFFF';
     ctx.font = '600 18px "Segoe UI", sans-serif';
-    ctx.fillText('Sand & Gravel Supply • Debris Hauling • Mini Backhoe', padding, 96);
+    ctx.fillText('Digital Dispatch & Order Ticket • Hauling • Mini Backhoe', padding, 96);
 
-    ctx.fillStyle = '#DDD6FE';
+    ctx.fillStyle = '#C7D2FE';
     ctx.font = '500 16px "Segoe UI", sans-serif';
     ctx.fillText('Purok 8, Waan, Davao City  |  0917 434 7647 / 0993 967 6948', padding, 130);
 
     // Official Estimate Pill
-    ctx.fillStyle = '#ECFDF5';
+    ctx.fillStyle = '#EEF2FA';
     ctx.fillRect(padding, headerHeight + 22, width - padding * 2, 46);
-    ctx.fillStyle = '#047857';
+    ctx.fillStyle = '#1E3577';
     ctx.font = '800 18px "Segoe UI", sans-serif';
     ctx.fillText(`OFFICIAL SERVICE ESTIMATE   •   ${ticketId}`, padding + 18, headerHeight + 52);
 
@@ -1430,7 +1520,7 @@ function downloadQuoteImage(ticketId, summaryText) {
             continue;
         }
         const isBoldLine = line.startsWith('Total Est:') || line.startsWith('ORDER DETAILS:') || line.startsWith('GBC ORDER TICKET:');
-        ctx.fillStyle = line.startsWith('Total Est:') ? '#047857' : '#1E1B4B';
+        ctx.fillStyle = line.startsWith('Total Est:') ? '#1E3577' : '#0F172A';
         ctx.font = isBoldLine ? '800 22px "Segoe UI", sans-serif' : '500 21px "Segoe UI", sans-serif';
         ctx.fillText(line, padding, y);
         y += lineHeight;
@@ -1445,9 +1535,9 @@ function downloadQuoteImage(ticketId, summaryText) {
     ctx.lineTo(width - padding, footerY);
     ctx.stroke();
 
-    ctx.fillStyle = '#64748B';
+    ctx.fillStyle = '#475569';
     ctx.font = '500 16px "Segoe UI", sans-serif';
-    ctx.fillText('Generated via GBC Davao Online Dispatch • Rates subject to site verification.', padding, footerY + 36);
+    ctx.fillText('Generated via GBC Sand and Gravel Supply Online Dispatch • Rates subject to site verification.', padding, footerY + 36);
     ctx.fillText(`Issued: ${new Date().toLocaleDateString('en-PH', { year: 'numeric', month: 'short', day: 'numeric' })}`, padding, footerY + 64);
 
     // Trigger Download
