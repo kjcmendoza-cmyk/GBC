@@ -62,14 +62,42 @@ h1, h2, h3, .brand-name {
    HEADER & FOOTER
    ========================================= */
 .main-header {
-    background:
-        radial-gradient(circle at 85% 15%, rgba(5, 150, 105, 0.30) 0%, transparent 52%),
-        radial-gradient(circle at 15% 80%, rgba(109, 40, 217, 0.35) 0%, transparent 50%),
-        linear-gradient(155deg, #140630 0%, #2E1065 58%, #1E1B4B 100%);
+    background: linear-gradient(135deg, #160738 0%, #2E1065 65%, #1E1B4B 100%);
     color: #FFFFFF;
-    padding: 1.65rem 1rem 3.15rem;
-    text-align: center;
-    position: relative;
+    padding: 1.35rem 1rem 2.85rem;
+    text-align: left;
+}
+
+.header-top-bar {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    flex-wrap: wrap;
+}
+
+.brand-lockup {
+    display: flex;
+    align-items: center;
+    gap: 0.85rem;
+}
+
+.brand-monogram {
+    width: 46px;
+    height: 46px;
+    border-radius: 12px;
+    background: rgba(52, 211, 153, 0.14);
+    border: 1.5px solid rgba(52, 211, 153, 0.45);
+    color: var(--green-bright);
+    font-family: 'Plus Jakarta Sans', sans-serif;
+    font-weight: 800;
+    font-size: 0.95rem;
+    letter-spacing: 0.03em;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
 }
 
 .header-container {
@@ -465,28 +493,15 @@ h1, h2, h3, .brand-name {
 }
 
 .swatch-sand {
-    background:
-        radial-gradient(circle at 25% 30%, rgba(146, 108, 54, 0.45) 1px, transparent 1.5px),
-        radial-gradient(circle at 70% 65%, rgba(120, 86, 38, 0.4) 1px, transparent 1.5px),
-        linear-gradient(135deg, #FDE68A 0%, #D97706 100%);
-    background-size: 7px 7px, 9px 9px, 100% 100%;
+    background: linear-gradient(135deg, #FEF3C7 0%, #F59E0B 100%);
 }
 
 .swatch-gravel {
-    background:
-        radial-gradient(circle at 30% 35%, #475569 2.2px, transparent 2.8px),
-        radial-gradient(circle at 72% 28%, #94A3B8 2.5px, transparent 3px),
-        radial-gradient(circle at 52% 72%, #334155 2.4px, transparent 3px),
-        linear-gradient(135deg, #CBD5E1 0%, #64748B 100%);
-    background-size: 11px 11px, 13px 13px, 12px 12px, 100% 100%;
+    background: linear-gradient(135deg, #E2E8F0 0%, #64748B 100%);
 }
 
 .swatch-escombro {
-    background:
-        radial-gradient(circle at 28% 40%, #78350F 2.5px, transparent 3px),
-        radial-gradient(circle at 68% 60%, #A16207 2px, transparent 2.5px),
-        linear-gradient(135deg, #D6D3D1 0%, #78716C 100%);
-    background-size: 13px 13px, 10px 10px, 100% 100%;
+    background: linear-gradient(135deg, #E7E5E4 0%, #78716C 100%);
 }
 
 .mat-card-top {

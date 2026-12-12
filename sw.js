@@ -1,9 +1,9 @@
-const CACHE_NAME = 'gbc-davao-v38';
+const CACHE_NAME = 'gbc-davao-v39';
 const ASSETS = [
   './',
   './index.html',
   './admin.html',
-  './styles.css?v=10',
+  './styles.css?v=11',
   './app.js',
   './admin.js',
   './davao-data.js',
