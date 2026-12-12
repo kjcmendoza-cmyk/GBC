@@ -1,66 +1,16 @@
-import { db, storage } from './firebase-config.js';
-import {
-    collection,
-    addDoc,
-    doc,
-    updateDoc,
-    onSnapshot,
-    serverTimestamp
-} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
-import {
-    ref,
-    uploadBytes,
-    getDownloadURL
-} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js';
-import { DAVAO_BARANGAYS, DEFAULT_RATES } from './davao-data.js';
-
-const DEFAULT_MATERIALS = [
-    {
-        id: 'washed-sand',
-        name: 'Washed Sand',
-        price: 1800,
-        inStock: true,
-        desc: 'Screened river sand for concrete & plastering',
-        image: 'washed-sand.jpg',
-        swatch: 'swatch-sand'
-    },
-    {
-        id: 'gravel',
-        name: 'Crushed Gravel (3/4")',
-        price: 2000,
-        inStock: true,
-        desc: 'Clean aggregate for slabs, footings & driveways',
-        image: 'gravel.jpg',
-        swatch: 'swatch-gravel'
-    },
-    {
-        id: 'escombro',
-        name: 'Escombro (Filling)',
-        price: 1200,
-        inStock: true,
-        desc: 'Mixed quarry fill for lot elevation & sub-base',
-        image: 'escombro.jpg',
-        swatch: 'swatch-escombro'
-    }
-];
+// app.js
+import { DEMO_MODE, DbService } from './firebase-config.js';
+import { DefaultData, getAppData } from './davao-data.js';
 
 const state = {
     activeTab: 'tab-supply',
-    rates: {
-        haulingBase: DEFAULT_RATES?.haulingBase ?? 2500,
-        haulingAddon: DEFAULT_RATES?.haulingAddon ?? 2200,
-        backhoeDaily: DEFAULT_RATES?.backhoeDaily ?? 4500,
-        backhoeAddon: DEFAULT_RATES?.backhoeAddon ?? 2500,
-        trucks: DEFAULT_RATES?.trucks ?? 2,
-        backhoes: DEFAULT_RATES?.backhoes ?? 1,
-        materials: DEFAULT_RATES?.materials || DEFAULT_MATERIALS
-    },
-    quantities: {
-        'washed-sand': 0,
-        'gravel': 0,
-        'escombro': 0
-    },
+    barangays: DefaultData.barangays.map(b => ({ ...b })),
+    materials: DefaultData.materials.map(m => ({ ...m })),
+    rates: { ...DefaultData.rates },
+    fleet: { ...DefaultData.fleet },
+    quantities: {},
     blockedDates: [],
+    availability: {},
     pinnedCoords: null,
     pinnedLabel: '',
     pendingCheckout: null,
@@ -75,10 +25,20 @@ const state = {
 let mapInstance = null;
 let mapMarker = null;
 let toastTimer = null;
+let unsubAvailability = null;
 
 // =========================================
 // HELPERS & FORMATTING
 // =========================================
+function escapeHtml(str) {
+    return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
 function formatPeso(amount) {
     return '₱' + Number(amount || 0).toLocaleString('en-PH', {
         minimumFractionDigits: 0,
@@ -93,9 +53,15 @@ function getTodayISO() {
     return local.toISOString().split('T')[0];
 }
 
+function addDaysISO(isoDate, daysToAdd) {
+    const [y, m, d] = String(isoDate).split('-').map(Number);
+    const dt = new Date(y, m - 1, d + daysToAdd);
+    return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+}
+
 function formatReadableDate(isoDate) {
     if (!isoDate) return '—';
-    const [y, m, d] = isoDate.split('-').map(Number);
+    const [y, m, d] = String(isoDate).split('-').map(Number);
     if (!y || !m || !d) return isoDate;
     const dateObj = new Date(y, m - 1, d);
     return dateObj.toLocaleDateString('en-PH', {
@@ -113,7 +79,7 @@ function showToast(message, type = 'default') {
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
         toast.classList.remove('show');
-    }, 3400);
+    }, 3600);
 }
 
 window.closeModal = function (id) {
@@ -122,12 +88,13 @@ window.closeModal = function (id) {
 };
 
 function getAllBarangays() {
-    const list = Array.isArray(DAVAO_BARANGAYS) ? [...DAVAO_BARANGAYS] : [];
-    const hasOther = list.some(b => /other|custom|outer/i.test(b.name || ''));
-    if (!hasOther) {
+    const list = Array.isArray(state.barangays) ? [...state.barangays] : [];
+    const hasCustom = list.some(b => b.customQuote || /custom quote/i.test(b.name || ''));
+    if (!hasCustom) {
         list.push({
             name: 'Other / Outer Davao Area (Custom Quote)',
-            district: 'Outer / Custom',
+            district: 'Outer / Custom Quote',
+            fee: 0,
             deliveryFee: 0,
             haulingSurcharge: 0,
             mobilizationFee: 0,
@@ -144,12 +111,12 @@ function findBarangay(name) {
 
 function getBarangayFee(brgy, feeKey) {
     if (!brgy) return { isSelected: false, isCustom: false, amount: 0 };
-    const raw = Number(brgy[feeKey] ?? brgy.deliveryFee ?? 0);
+    const raw = Number(brgy[feeKey] ?? brgy.fee ?? brgy.deliveryFee ?? 0);
     const isCustom = Boolean(
         brgy.customQuote ||
         brgy.isCustom ||
-        /other|custom|outer|paquibato|marilog/i.test(brgy.name || '') ||
-        raw <= 0
+        /other|custom quote|outer davao|paquibato|marilog/i.test(brgy.name || '') ||
+        raw < 0
     );
     return {
         isSelected: true,
@@ -158,10 +125,35 @@ function getBarangayFee(brgy, feeKey) {
     };
 }
 
+function syncMaterialQuantities() {
+    const next = {};
+    state.materials.forEach(mat => {
+        next[mat.id] = mat.inStock === false ? 0 : (state.quantities[mat.id] || 0);
+    });
+    state.quantities = next;
+}
+
+function resolveMaterialId(key) {
+    const direct = state.materials.find(m => m.id === key);
+    if (direct) return direct.id;
+
+    if (key === 'sand' || key === 'washed-sand') {
+        return state.materials.find(m => /sand/i.test(m.id) || /sand/i.test(m.name))?.id || key;
+    }
+    if (key === 'gravel') {
+        return state.materials.find(m => /gravel/i.test(m.id) || /gravel/i.test(m.name))?.id || key;
+    }
+    if (key === 'escombro') {
+        return state.materials.find(m => /escombro|fill/i.test(m.id) || /escombro|fill/i.test(m.name))?.id || key;
+    }
+    return key;
+}
+
 // =========================================
-// INITIALIZATION & FIRESTORE SYNC
+// INITIALIZATION & DATA SYNC
 // =========================================
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
+    syncMaterialQuantities();
     initTabs();
     populateBarangaySelects();
     initDates();
@@ -172,48 +164,46 @@ document.addEventListener('DOMContentLoaded', () => {
     initCheckoutForm();
     initReceiptActions();
     initMap();
-    subscribeFirestore();
     recalculateAll();
+
+    await loadLiveAppData();
 });
 
-function subscribeFirestore() {
+async function loadLiveAppData() {
     try {
-        onSnapshot(doc(db, 'settings', 'rates'), (snap) => {
-            if (snap.exists()) {
-                const data = snap.data();
-                state.rates = {
-                    ...state.rates,
-                    ...data,
-                    materials: Array.isArray(data.materials) && data.materials.length
-                        ? mergeMaterialMetadata(data.materials)
-                        : state.rates.materials
-                };
-                const rentalRateEl = document.getElementById('rental-rate');
-                if (rentalRateEl) {
-                    rentalRateEl.textContent = formatPeso(state.rates.backhoeDaily);
-                }
-                renderMaterials();
-                recalculateAll();
-            }
-        });
+        const [appData, blocked, avail] = await Promise.all([
+            getAppData(),
+            DbService.getBlockedDates(),
+            DbService.getAvailability()
+        ]);
 
-        onSnapshot(collection(db, 'blocked_dates'), (snap) => {
-            state.blockedDates = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-        });
+        if (appData) {
+            state.barangays = Array.isArray(appData.barangays) ? appData.barangays : state.barangays;
+            state.materials = Array.isArray(appData.materials) ? appData.materials : state.materials;
+            state.rates = { ...DefaultData.rates, ...(appData.rates || {}) };
+            state.fleet = { ...DefaultData.fleet, ...(appData.fleet || {}) };
+        }
+
+        state.blockedDates = Array.isArray(blocked) ? blocked : [];
+        state.availability = avail || {};
+
+        const rentalRateEl = document.getElementById('rental-rate');
+        if (rentalRateEl) {
+            rentalRateEl.textContent = formatPeso(state.rates.backhoeDaily);
+        }
+
+        syncMaterialQuantities();
+        populateBarangaySelects();
+        renderMaterials();
+        recalculateAll();
     } catch (err) {
-        console.warn('Firestore live sync fallback active:', err);
+        console.warn('Using default rates/barangays fallback:', err);
     }
-}
 
-function mergeMaterialMetadata(firestoreMats) {
-    return firestoreMats.map((m, idx) => {
-        const fallback = DEFAULT_MATERIALS.find(d => d.id === m.id || d.name.toLowerCase() === (m.name || '').toLowerCase()) || DEFAULT_MATERIALS[idx] || DEFAULT_MATERIALS[0];
-        return {
-            ...fallback,
-            ...m,
-            id: m.id || fallback.id,
-            inStock: m.inStock !== false
-        };
+    if (typeof unsubAvailability === 'function') unsubAvailability();
+    unsubAvailability = DbService.subscribeAvailability((avail) => {
+        state.availability = avail || {};
+        checkDateAvailabilityWarning();
     });
 }
 
@@ -248,12 +238,13 @@ function initTabs() {
 
             state.activeTab = target;
             updateMobileBar();
+            checkDateAvailabilityWarning();
         });
     });
 }
 
 // =========================================
-// BARANGAYS & DATES
+// BARANGAYS, DATES & AVAILABILITY CHECKS
 // =========================================
 function populateBarangaySelects() {
     const selects = document.querySelectorAll('.brgy-select');
@@ -282,9 +273,13 @@ function populateBarangaySelects() {
                 const opt = document.createElement('option');
                 opt.value = b.name;
                 const feeInfo = getBarangayFee(b, 'deliveryFee');
-                opt.textContent = feeInfo.isCustom
-                    ? `${b.name}`
-                    : `${b.name} (+${formatPeso(feeInfo.amount)}/load)`;
+                if (feeInfo.isCustom) {
+                    opt.textContent = b.name;
+                } else if (feeInfo.amount === 0) {
+                    opt.textContent = `${b.name} (Free Delivery)`;
+                } else {
+                    opt.textContent = `${b.name} (+${formatPeso(feeInfo.amount)}/load)`;
+                }
                 optgroup.appendChild(opt);
             });
             sel.appendChild(optgroup);
@@ -292,13 +287,16 @@ function populateBarangaySelects() {
 
         if (prevVal) sel.value = prevVal;
 
-        sel.addEventListener('change', (e) => {
-            const chosen = e.target.value;
-            selects.forEach(other => {
-                if (other !== e.target) other.value = chosen;
+        if (!sel.dataset.bound) {
+            sel.dataset.bound = '1';
+            sel.addEventListener('change', (e) => {
+                const chosen = e.target.value;
+                selects.forEach(other => {
+                    if (other !== e.target) other.value = chosen;
+                });
+                recalculateAll();
             });
-            recalculateAll();
-        });
+        }
     });
 }
 
@@ -317,17 +315,97 @@ function initDates() {
                     other.value = val;
                 }
             });
-            checkBlockedDateWarning(val);
+            checkDateAvailabilityWarning();
             updateMobileBar();
         });
     });
 }
 
-function checkBlockedDateWarning(dateStr) {
+function buildSlotRequestsForService(serviceType, dateStr, qtyOrDays, options = {}) {
+    const maxTrucks = Math.max(1, Number(state.fleet.trucks || 4));
+    const slots = [];
+
+    if (serviceType === 'supply') {
+        const truckUnits = Math.min(Math.max(1, qtyOrDays), maxTrucks);
+        slots.push({ date: dateStr, resource: 'truck', count: truckUnits });
+    } else if (serviceType === 'hauling') {
+        const truckUnits = Math.min(Math.max(1, qtyOrDays), maxTrucks);
+        slots.push({ date: dateStr, resource: 'truck', count: truckUnits });
+        if (options.includeBackhoe) {
+            slots.push({ date: dateStr, resource: 'backhoe', count: 1 });
+        }
+    } else if (serviceType === 'rental') {
+        const days = Math.max(1, qtyOrDays);
+        for (let i = 0; i < days; i++) {
+            slots.push({ date: addDaysISO(dateStr, i), resource: 'backhoe', count: 1 });
+        }
+        if (options.addHauling) {
+            const truckUnits = Math.min(Math.max(1, options.haulLoads || 1), maxTrucks);
+            slots.push({ date: dateStr, resource: 'truck', count: truckUnits });
+        }
+    }
+
+    return slots;
+}
+
+function findSlotConflict(slotRequests) {
+    const maxTrucks = Math.max(1, Number(state.fleet.trucks || 4));
+    const maxBackhoes = Math.max(1, Number(state.fleet.backhoes || 2));
+
+    for (const req of slotRequests) {
+        const day = state.availability[req.date] || {};
+        const isBackhoe = req.resource === 'backhoe';
+        const limit = isBackhoe ? maxBackhoes : maxTrucks;
+        const used = isBackhoe ? Number(day.backhoes || 0) : Number(day.trucks || 0);
+        const fullBlock = isBackhoe ? Boolean(day.fullBlockBackhoe) : Boolean(day.fullBlockTruck);
+
+        if (fullBlock || used + req.count > limit) {
+            const note = day.notes?.[isBackhoe ? 'backhoe' : 'truck'] || '';
+            return {
+                ...req,
+                available: fullBlock ? 0 : Math.max(0, limit - used),
+                note
+            };
+        }
+    }
+    return null;
+}
+
+function checkDateAvailabilityWarning() {
+    let serviceType = 'supply';
+    let dateStr = '';
+    let qtyOrDays = 1;
+    let options = {};
+
+    if (state.activeTab === 'tab-supply') {
+        serviceType = 'supply';
+        dateStr = document.getElementById('supply-date')?.value || '';
+        qtyOrDays = Math.max(1, getSupplySummary().totalLoads);
+    } else if (state.activeTab === 'tab-hauling') {
+        serviceType = 'hauling';
+        dateStr = document.getElementById('hauling-date')?.value || '';
+        const haul = getHaulingSummary();
+        qtyOrDays = haul.loads;
+        options = { includeBackhoe: haul.includeBackhoe };
+    } else {
+        serviceType = 'rental';
+        dateStr = document.getElementById('rental-date')?.value || '';
+        const rent = getRentalSummary();
+        qtyOrDays = rent.days;
+        options = { addHauling: rent.addHauling, haulLoads: rent.haulLoads };
+    }
+
     if (!dateStr) return;
-    const blocked = state.blockedDates.find(b => b.date === dateStr && (b.units === 'all' || !b.units));
-    if (blocked) {
-        showToast(`Note: ${formatReadableDate(dateStr)} has limited/blocked fleet (${blocked.notes || 'Full schedule'}).`, 'error');
+
+    const slots = buildSlotRequestsForService(serviceType, dateStr, qtyOrDays, options);
+    const conflict = findSlotConflict(slots);
+    if (conflict) {
+        const unitLabel = conflict.resource === 'backhoe' ? 'Komatsu PC30 Backhoe' : 'Dump Truck';
+        const reason = conflict.note ? ` (${conflict.note})` : '';
+        showToast(
+            `${unitLabel} unavailable on ${formatReadableDate(conflict.date)}${reason}. Please pick another date.`,
+            'error'
+        );
     }
 }
 
@@ -339,18 +417,21 @@ function renderMaterials() {
     if (!grid) return;
 
     grid.innerHTML = '';
-    state.rates.materials.forEach(mat => {
+    state.materials.forEach(mat => {
         const inStock = mat.inStock !== false;
         if (!inStock) {
             state.quantities[mat.id] = 0;
         }
         const qty = state.quantities[mat.id] || 0;
+        const swatchClass = mat.swatch
+            ? (mat.swatch.startsWith('swatch-') ? mat.swatch : `swatch-${mat.swatch}`)
+            : `swatch-${mat.id}`;
 
         const card = document.createElement('div');
         card.className = 'mat-card' + (qty > 0 ? ' selected' : '') + (!inStock ? ' is-out' : '');
 
         card.innerHTML = `
-            <div class="mat-photo-wrap ${mat.swatch || 'swatch-sand'}">
+            <div class="mat-photo-wrap ${escapeHtml(swatchClass)}">
                 <span class="stock-badge ${inStock ? 'is-in' : 'is-none'}">${inStock ? 'In Stock' : 'Out of Stock'}</span>
                 ${qty > 0 && inStock ? `
                     <span class="mat-selected-badge">
@@ -358,18 +439,18 @@ function renderMaterials() {
                         <span>${qty} Selected</span>
                     </span>
                 ` : ''}
-                <img src="${mat.image || 'washed-sand.jpg'}" alt="${mat.name}" loading="lazy" onerror="this.style.display='none'">
+                <img src="${escapeHtml(mat.image || 'washed-sand.jpg')}" alt="${escapeHtml(mat.name)}" loading="lazy" onerror="this.style.display='none'">
             </div>
             <div class="mat-card-body">
                 <div class="mat-card-top">
-                    <h4>${mat.name}</h4>
-                    <span class="mat-desc">${mat.desc || 'Per ~3.0 cu.m. dump truck load'}</span>
+                    <h4>${escapeHtml(mat.name)}</h4>
+                    <span class="mat-desc">${escapeHtml(mat.desc || 'Per ~3.0 cu.m. dump truck load')}</span>
                     <p>${formatPeso(mat.price)} <small>/ load</small></p>
                 </div>
                 <div class="mat-card-stepper">
-                    <button type="button" data-action="dec" aria-label="Decrease ${mat.name}">&minus;</button>
+                    <button type="button" data-action="dec" aria-label="Decrease ${escapeHtml(mat.name)}">&minus;</button>
                     <span>${qty} ${qty === 1 ? 'load' : 'loads'}</span>
-                    <button type="button" data-action="inc" aria-label="Increase ${mat.name}">+</button>
+                    <button type="button" data-action="inc" aria-label="Increase ${escapeHtml(mat.name)}">+</button>
                 </div>
             </div>
         `;
@@ -552,11 +633,15 @@ function computeCalculatedLoads() {
 
     const purpose = document.getElementById('calc-purpose')?.value || 'concrete';
     const addWastage = document.getElementById('calc-wastage')?.checked ?? true;
-    const LOAD_CAPACITY = 2.8; // Conservative compacted/settled volume per ~3.0 cu.m. dump truck
+    const LOAD_CAPACITY = 2.8;
 
     if (rawVol <= 0) {
         return { rawVol: 0, adjustedVol: 0, loads: {} };
     }
+
+    const sandId = resolveMaterialId('sand');
+    const gravelId = resolveMaterialId('gravel');
+    const escombroId = resolveMaterialId('escombro');
 
     if (purpose === 'concrete') {
         const factor = addWastage ? 1.05 : 1.0;
@@ -567,8 +652,8 @@ function computeCalculatedLoads() {
             rawVol,
             adjustedVol: concreteVol,
             loads: {
-                'washed-sand': Math.max(1, Math.ceil(sandVol / LOAD_CAPACITY)),
-                'gravel': Math.max(1, Math.ceil(gravelVol / LOAD_CAPACITY))
+                [sandId]: Math.max(1, Math.ceil(sandVol / LOAD_CAPACITY)),
+                [gravelId]: Math.max(1, Math.ceil(gravelVol / LOAD_CAPACITY))
             },
             note: `1:2:4 mix (~${sandVol.toFixed(2)} m³ sand, ~${gravelVol.toFixed(2)} m³ gravel)`
         };
@@ -580,7 +665,7 @@ function computeCalculatedLoads() {
             rawVol,
             adjustedVol: fillVol,
             loads: {
-                'escombro': Math.max(1, Math.ceil(fillVol / LOAD_CAPACITY))
+                [escombroId]: Math.max(1, Math.ceil(fillVol / LOAD_CAPACITY))
             },
             note: 'Includes +25% compaction allowance for lot filling'
         };
@@ -592,7 +677,7 @@ function computeCalculatedLoads() {
             rawVol,
             adjustedVol: gravelVol,
             loads: {
-                'gravel': Math.max(1, Math.ceil(gravelVol / LOAD_CAPACITY))
+                [gravelId]: Math.max(1, Math.ceil(gravelVol / LOAD_CAPACITY))
             },
             note: 'Includes +10% grading & leveling allowance'
         };
@@ -603,7 +688,7 @@ function computeCalculatedLoads() {
         rawVol,
         adjustedVol: sandVol,
         loads: {
-            'washed-sand': Math.max(1, Math.ceil(sandVol / LOAD_CAPACITY))
+            [sandId]: Math.max(1, Math.ceil(sandVol / LOAD_CAPACITY))
         },
         note: 'Includes +10% bedding & leveling allowance'
     };
@@ -619,24 +704,22 @@ function updateCalculatorOutput() {
         return;
     }
 
-    const matNames = {
-        'washed-sand': 'Washed Sand',
-        'gravel': 'Crushed Gravel (3/4")',
-        'escombro': 'Escombro (Filling)'
-    };
-
-    const rowsHtml = Object.entries(result.loads).map(([id, count]) => `
-        <div class="calc-load-row">
-            <span>${matNames[id] || id}</span>
-            <strong>${count} ${count === 1 ? 'load' : 'loads'}</strong>
-        </div>
-    `).join('');
+    const rowsHtml = Object.entries(result.loads).map(([id, count]) => {
+        const mat = state.materials.find(m => m.id === id);
+        const label = mat ? mat.name : id;
+        return `
+            <div class="calc-load-row">
+                <span>${escapeHtml(label)}</span>
+                <strong>${count} ${count === 1 ? 'load' : 'loads'}</strong>
+            </div>
+        `;
+    }).join('');
 
     box.innerHTML = `
         <span class="calc-kicker">Estimated Volume</span>
         <span class="calc-volume">${result.adjustedVol.toFixed(2)} cu.m.</span>
         ${rowsHtml}
-        <span class="calc-ref">${result.note}</span>
+        <span class="calc-ref">${escapeHtml(result.note)}</span>
     `;
 }
 
@@ -647,13 +730,14 @@ function applyCalculatorLoads() {
         return;
     }
 
-    let skippedOutOfStock = [];
+    const skippedOutOfStock = [];
     Object.entries(result.loads).forEach(([id, count]) => {
-        const mat = state.rates.materials.find(m => m.id === id);
+        const resolvedId = resolveMaterialId(id);
+        const mat = state.materials.find(m => m.id === resolvedId);
         if (mat && mat.inStock === false) {
             skippedOutOfStock.push(mat.name);
         } else {
-            state.quantities[id] = count;
+            state.quantities[resolvedId] = count;
         }
     });
 
@@ -671,12 +755,26 @@ function applyCalculatorLoads() {
 // STEPPERS & ADD-ONS (TABS 2 & 3)
 // =========================================
 function initSteppersAndInputs() {
-    bindStepper('hauling-minus', 'hauling-plus', 'hauling-qty', 1, 20, recalculateAll);
-    bindStepper('rental-minus', 'rental-plus', 'rental-qty', 1, 14, recalculateAll);
-    bindStepper('rental-haul-minus', 'rental-haul-plus', 'rental-haul-qty', 1, 20, recalculateAll);
+    bindStepper('hauling-minus', 'hauling-plus', 'hauling-qty', 1, 20, () => {
+        recalculateAll();
+        checkDateAvailabilityWarning();
+    });
+    bindStepper('rental-minus', 'rental-plus', 'rental-qty', 1, 14, () => {
+        recalculateAll();
+        checkDateAvailabilityWarning();
+    });
+    bindStepper('rental-haul-minus', 'rental-haul-plus', 'rental-haul-qty', 1, 20, () => {
+        recalculateAll();
+        checkDateAvailabilityWarning();
+    });
 
     const haulingBackhoe = document.getElementById('hauling-backhoe');
-    if (haulingBackhoe) haulingBackhoe.addEventListener('change', recalculateAll);
+    if (haulingBackhoe) {
+        haulingBackhoe.addEventListener('change', () => {
+            recalculateAll();
+            checkDateAvailabilityWarning();
+        });
+    }
 
     const rentalHauling = document.getElementById('rental-hauling');
     const rentalHaulOpts = document.getElementById('rental-hauling-options');
@@ -686,6 +784,7 @@ function initSteppersAndInputs() {
                 rentalHaulOpts.style.display = rentalHauling.checked ? 'flex' : 'none';
             }
             recalculateAll();
+            checkDateAvailabilityWarning();
         });
     }
 }
@@ -710,7 +809,7 @@ function bindStepper(minusId, plusId, inputId, min, max, onChange) {
 }
 
 // =========================================
-// PHOTO UPLOAD (TAB 2)
+// PHOTO UPLOAD & COMPRESSION (TAB 2)
 // =========================================
 function initPhotoUpload() {
     const input = document.getElementById('hauling-photos');
@@ -738,6 +837,39 @@ function initPhotoUpload() {
     });
 }
 
+async function compressImageToBlob(file, maxWidth = 800, quality = 0.68) {
+    return new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+            const img = new Image();
+            img.onload = () => {
+                const scale = Math.min(1, maxWidth / Math.max(img.width, img.height, 1));
+                const width = Math.round(img.width * scale);
+                const height = Math.round(img.height * scale);
+
+                const canvas = document.createElement('canvas');
+                canvas.width = width;
+                canvas.height = height;
+                const ctx = canvas.getContext('2d');
+                if (!ctx) {
+                    resolve(file);
+                    return;
+                }
+                ctx.drawImage(img, 0, 0, width, height);
+                canvas.toBlob(
+                    (blob) => resolve(blob || file),
+                    'image/jpeg',
+                    quality
+                );
+            };
+            img.onerror = () => resolve(file);
+            img.src = ev.target.result;
+        };
+        reader.onerror = () => resolve(file);
+        reader.readAsDataURL(file);
+    });
+}
+
 // =========================================
 // LIVE PRICE BREAKDOWN & MOBILE BAR
 // =========================================
@@ -746,7 +878,7 @@ function getSupplySummary() {
     let matCost = 0;
     const lineItems = [];
 
-    state.rates.materials.forEach(mat => {
+    state.materials.forEach(mat => {
         const qty = mat.inStock === false ? 0 : (state.quantities[mat.id] || 0);
         if (qty > 0) {
             const sub = qty * Number(mat.price || 0);
@@ -783,8 +915,8 @@ function getHaulingSummary() {
     const brgyName = document.getElementById('hauling-brgy')?.value || '';
     const brgy = findBarangay(brgyName);
 
-    const haulingFee = loads * Number(state.rates.haulingBase || 2500);
-    const backhoeFee = includeBackhoe ? Number(state.rates.backhoeAddon || 2500) : 0;
+    const haulingFee = loads * Number(state.rates.haulingBase || 1500);
+    const backhoeFee = includeBackhoe ? Number(state.rates.backhoeAddon || 1500) : 0;
     const feeInfo = getBarangayFee(brgy, 'haulingSurcharge');
     const locTotal = feeInfo.isSelected && !feeInfo.isCustom ? feeInfo.amount * loads : 0;
     const grandTotal = haulingFee + backhoeFee + locTotal;
@@ -811,7 +943,7 @@ function getRentalSummary() {
     const brgy = findBarangay(brgyName);
 
     const baseCost = days * Number(state.rates.backhoeDaily || 4500);
-    const haulCost = addHauling ? haulLoads * Number(state.rates.haulingAddon || 2200) : 0;
+    const haulCost = addHauling ? haulLoads * Number(state.rates.haulingAddon || 1200) : 0;
     const feeInfo = getBarangayFee(brgy, 'mobilizationFee');
     const mobCost = feeInfo.isSelected && !feeInfo.isCustom ? feeInfo.amount : 0;
     const grandTotal = baseCost + haulCost + mobCost;
@@ -857,6 +989,9 @@ function recalculateAll() {
         } else if (sup.feeInfo.isCustom) {
             supDelEl.textContent = 'Custom quote';
             supDelEl.className = 'fee-placeholder';
+        } else if (sup.feeInfo.amount === 0) {
+            supDelEl.textContent = '₱0 (Free)';
+            supDelEl.className = '';
         } else {
             supDelEl.textContent = sup.totalLoads > 0
                 ? `${formatPeso(sup.delTotal)} (${formatPeso(sup.feeInfo.amount)} × ${sup.totalLoads})`
@@ -892,6 +1027,9 @@ function recalculateAll() {
         } else if (haul.feeInfo.isCustom) {
             haulLocEl.textContent = 'Custom quote';
             haulLocEl.className = 'fee-placeholder';
+        } else if (haul.feeInfo.amount === 0) {
+            haulLocEl.textContent = '₱0 (Free)';
+            haulLocEl.className = '';
         } else {
             haulLocEl.textContent = `${formatPeso(haul.locTotal)} (${formatPeso(haul.feeInfo.amount)} × ${haul.loads})`;
             haulLocEl.className = '';
@@ -919,6 +1057,9 @@ function recalculateAll() {
         } else if (rent.feeInfo.isCustom) {
             rentMobEl.textContent = 'Custom quote';
             rentMobEl.className = 'fee-placeholder';
+        } else if (rent.feeInfo.amount === 0) {
+            rentMobEl.textContent = '₱0 (Free)';
+            rentMobEl.className = '';
         } else {
             rentMobEl.textContent = formatPeso(rent.mobCost);
             rentMobEl.className = '';
@@ -993,7 +1134,6 @@ function initMap() {
         setPinnedLocation(pos.lat, pos.lng, 'Adjusted pin location');
     });
 
-    // GPS Button
     const gpsBtn = document.getElementById('btn-use-gps');
     if (gpsBtn) {
         gpsBtn.addEventListener('click', () => {
@@ -1017,7 +1157,6 @@ function initMap() {
         });
     }
 
-    // Search Input
     const searchInput = document.getElementById('map-search-input');
     const resultsList = document.getElementById('map-search-results');
     let searchTimer = null;
@@ -1068,7 +1207,7 @@ async function searchDavaoLocation(queryText, resultsList, searchInput) {
         });
 
         resultsList.style.display = 'block';
-    } catch (err) {
+    } catch (_) {
         resultsList.style.display = 'none';
     }
 }
@@ -1097,7 +1236,11 @@ function setPinnedLocation(lat, lng, labelText, zoomLevel) {
 function matchBarangayFromText(text) {
     if (!text) return;
     const lower = text.toLowerCase();
-    const match = getAllBarangays().find(b => !b.customQuote && lower.includes(b.name.toLowerCase()));
+    const match = getAllBarangays().find(b => {
+        if (b.customQuote) return false;
+        const cleanName = b.name.replace(/\s*\([^)]*\)\s*/g, '').replace(/\s*district\s*/gi, '').trim().toLowerCase();
+        return cleanName && lower.includes(cleanName);
+    });
     if (match) {
         document.querySelectorAll('.brgy-select').forEach(sel => {
             sel.value = match.name;
@@ -1120,7 +1263,7 @@ function matchNearestBarangay(lat, lng) {
         }
     });
 
-    if (best && bestDist < 0.06) {
+    if (best && bestDist < 0.08) {
         document.querySelectorAll('.brgy-select').forEach(sel => {
             if (!sel.value) sel.value = best.name;
         });
@@ -1132,6 +1275,8 @@ function matchNearestBarangay(lat, lng) {
 // CHECKOUT PREPARATION & SUBMISSION
 // =========================================
 window.prepareCheckout = function (serviceType) {
+    const maxTrucks = Math.max(1, Number(state.fleet.trucks || 4));
+
     if (serviceType === 'supply') {
         const sup = getSupplySummary();
         const date = document.getElementById('supply-date')?.value || '';
@@ -1150,22 +1295,33 @@ window.prepareCheckout = function (serviceType) {
             return;
         }
 
+        const slotRequests = buildSlotRequestsForService('supply', date, sup.totalLoads);
+        const conflict = findSlotConflict(slotRequests);
+        if (conflict) {
+            showToast(`Sorry, Dump Trucks are fully booked on ${formatReadableDate(conflict.date)}. Please choose another date.`, 'error');
+            return;
+        }
+
         const totalDisplay = sup.feeInfo.isCustom
             ? `${formatPeso(sup.grandTotal)} + Custom Delivery`
             : formatPeso(sup.grandTotal);
 
         state.pendingCheckout = {
+            type: 'supply',
             serviceType: 'Supply',
             barangay: sup.brgyName,
             preferredDate: date,
-            totalLoads: sup.totalLoads,
+            qty: sup.totalLoads,
+            truckUnits: Math.min(sup.totalLoads, maxTrucks),
             materialSummary: sup.lineItems.map(i => i.label).join(', '),
             items: [
                 ...sup.lineItems,
                 {
                     label: sup.feeInfo.isCustom
                         ? `Delivery Fee (${sup.brgyName})`
-                        : `Delivery Fee (${formatPeso(sup.feeInfo.amount)} × ${sup.totalLoads} loads)`,
+                        : sup.feeInfo.amount === 0
+                            ? `Delivery Fee (${sup.brgyName})`
+                            : `Delivery Fee (${formatPeso(sup.feeInfo.amount)} × ${sup.totalLoads} loads)`,
                     amount: sup.feeInfo.isCustom ? 'Custom quote' : sup.delTotal
                 }
             ],
@@ -1173,7 +1329,8 @@ window.prepareCheckout = function (serviceType) {
             deliveryFee: sup.delTotal,
             isCustomDelivery: sup.feeInfo.isCustom,
             totalEstimate: totalDisplay,
-            numericTotal: sup.grandTotal
+            numericTotal: sup.grandTotal,
+            slotRequests
         };
     } else if (serviceType === 'hauling') {
         const haul = getHaulingSummary();
@@ -1186,6 +1343,16 @@ window.prepareCheckout = function (serviceType) {
         if (!date) {
             showToast('Please choose your Preferred Pickup Date.', 'error');
             document.getElementById('hauling-date')?.focus();
+            return;
+        }
+
+        const slotRequests = buildSlotRequestsForService('hauling', date, haul.loads, {
+            includeBackhoe: haul.includeBackhoe
+        });
+        const conflict = findSlotConflict(slotRequests);
+        if (conflict) {
+            const label = conflict.resource === 'backhoe' ? 'Komatsu PC30 Backhoe' : 'Dump Truck';
+            showToast(`Sorry, our ${label} is unavailable on ${formatReadableDate(conflict.date)}. Please pick another date.`, 'error');
             return;
         }
 
@@ -1204,7 +1371,9 @@ window.prepareCheckout = function (serviceType) {
         items.push({
             label: haul.feeInfo.isCustom
                 ? `Location Surcharge (${haul.brgyName})`
-                : `Location Surcharge (${formatPeso(haul.feeInfo.amount)} × ${haul.loads})`,
+                : haul.feeInfo.amount === 0
+                    ? `Location Surcharge (${haul.brgyName})`
+                    : `Location Surcharge (${formatPeso(haul.feeInfo.amount)} × ${haul.loads})`,
             amount: haul.feeInfo.isCustom ? 'Custom quote' : haul.locTotal
         });
 
@@ -1213,10 +1382,12 @@ window.prepareCheckout = function (serviceType) {
             : formatPeso(haul.grandTotal);
 
         state.pendingCheckout = {
+            type: 'hauling',
             serviceType: 'Hauling',
             barangay: haul.brgyName,
             preferredDate: date,
-            totalLoads: haul.loads,
+            qty: haul.loads,
+            truckUnits: Math.min(haul.loads, maxTrucks),
             wasteType: haul.wasteType,
             includeBackhoe: haul.includeBackhoe,
             items,
@@ -1224,7 +1395,8 @@ window.prepareCheckout = function (serviceType) {
             deliveryFee: haul.locTotal,
             isCustomDelivery: haul.feeInfo.isCustom,
             totalEstimate: totalDisplay,
-            numericTotal: haul.grandTotal
+            numericTotal: haul.grandTotal,
+            slotRequests
         };
     } else if (serviceType === 'rental') {
         const rent = getRentalSummary();
@@ -1240,15 +1412,24 @@ window.prepareCheckout = function (serviceType) {
             return;
         }
 
+        const slotRequests = buildSlotRequestsForService('rental', date, rent.days, {
+            addHauling: rent.addHauling,
+            haulLoads: rent.haulLoads
+        });
+        const conflict = findSlotConflict(slotRequests);
+        if (conflict) {
+            const label = conflict.resource === 'backhoe' ? 'Komatsu PC30 Backhoe' : 'Dump Truck';
+            showToast(`Sorry, our ${label} is unavailable on ${formatReadableDate(conflict.date)}. Please pick another date.`, 'error');
+            return;
+        }
+
         const items = [
             {
                 label: `Komatsu PC30 (${rent.jobType} • ${rent.days} ${rent.days === 1 ? 'day' : 'days'})`,
                 amount: rent.baseCost
             },
             {
-                label: rent.feeInfo.isCustom
-                    ? `Equipment Mobilization (${rent.brgyName})`
-                    : `Equipment Mobilization (${rent.brgyName})`,
+                label: `Equipment Mobilization (${rent.brgyName})`,
                 amount: rent.feeInfo.isCustom ? 'Custom quote' : rent.mobCost
             }
         ];
@@ -1264,10 +1445,12 @@ window.prepareCheckout = function (serviceType) {
             : formatPeso(rent.grandTotal);
 
         state.pendingCheckout = {
+            type: 'rental',
             serviceType: 'Rental',
             barangay: rent.brgyName,
             preferredDate: date,
-            totalLoads: rent.days,
+            days: rent.days,
+            truckUnits: rent.addHauling ? Math.min(rent.haulLoads, maxTrucks) : 1,
             jobType: rent.jobType,
             addHauling: rent.addHauling,
             haulLoads: rent.haulLoads,
@@ -1276,7 +1459,8 @@ window.prepareCheckout = function (serviceType) {
             deliveryFee: rent.mobCost,
             isCustomDelivery: rent.feeInfo.isCustom,
             totalEstimate: totalDisplay,
-            numericTotal: rent.grandTotal
+            numericTotal: rent.grandTotal,
+            slotRequests
         };
     }
 
@@ -1317,38 +1501,76 @@ function initCheckoutForm() {
         }
 
         try {
+            const p = state.pendingCheckout;
             const ticketId = 'GBC-' + Math.floor(100000 + Math.random() * 900000);
-            let photoUrls = [];
+            const photoUrls = [];
 
-            if (state.pendingCheckout.serviceType === 'Hauling' && state.selectedPhotos.length > 0) {
+            if (p.type === 'hauling' && state.selectedPhotos.length > 0) {
                 for (let i = 0; i < state.selectedPhotos.length; i++) {
-                    const file = state.selectedPhotos[i];
-                    const photoRef = ref(storage, `hauling_photos/${ticketId}_${i + 1}_${file.name}`);
-                    const snap = await uploadBytes(photoRef, file);
-                    const url = await getDownloadURL(snap.ref);
-                    photoUrls.push(url);
+                    const compressedBlob = await compressImageToBlob(state.selectedPhotos[i]);
+                    const url = await DbService.uploadHaulingPhoto(compressedBlob, ticketId, i + 1);
+                    if (url) photoUrls.push(url);
                 }
             }
 
-            const orderPayload = {
-                ...state.pendingCheckout,
-                ticketId,
-                customerName: name,
-                customerPhone: phone,
-                address,
-                notes,
+            const details = {
+                date: p.preferredDate,
+                barangay: p.barangay,
+                items: p.items,
+                total: p.totalEstimate,
+                baseAmount: p.baseAmount,
+                deliveryFee: p.deliveryFee,
+                isCustomDelivery: p.isCustomDelivery,
                 paymentMethod,
-                paymentRef: '',
                 pinnedCoords: state.pinnedCoords || null,
-                photoUrls,
-                status: 'pending',
-                createdAt: serverTimestamp()
+                photoUrls
             };
 
-            const docRef = await addDoc(collection(db, 'orders'), orderPayload);
+            if (p.type === 'supply') {
+                details.qty = p.qty;
+                details.material = p.materialSummary;
+            } else if (p.type === 'hauling') {
+                details.qty = p.qty;
+                details.wasteType = p.wasteType;
+                details.hasBackhoe = Boolean(p.includeBackhoe);
+            } else if (p.type === 'rental') {
+                details.days = p.days;
+                details.jobType = p.jobType;
+                details.hasHaul = Boolean(p.addHauling);
+                details.haulLoads = p.haulLoads || 0;
+            }
+
+            const orderPayload = {
+                ticketId,
+                type: p.type,
+                serviceType: p.serviceType,
+                status: 'pending',
+                truckUnits: p.truckUnits,
+                totalAmount: p.numericTotal,
+                paymentRef: '',
+                driver: '',
+                customer: {
+                    name,
+                    phone,
+                    address,
+                    notes
+                },
+                details
+            };
+
+            const fleetLimits = {
+                trucks: Math.max(1, Number(state.fleet.trucks || 4)),
+                backhoes: Math.max(1, Number(state.fleet.backhoes || 2))
+            };
+
+            const docId = await DbService.reserveAndSaveOrder(orderPayload, p.slotRequests, fleetLimits);
+
+            if (DEMO_MODE) {
+                state.availability = await DbService.getAvailability();
+            }
 
             state.lastTicket = {
-                docId: docRef.id,
+                docId,
                 ...orderPayload
             };
 
@@ -1356,7 +1578,17 @@ function initCheckoutForm() {
             renderReceiptModal(state.lastTicket);
         } catch (err) {
             console.error('Order creation failed:', err);
-            showToast('Could not submit booking. Please check your connection and try again.', 'error');
+            const msg = String(err?.message || '');
+            if (msg.startsWith('SLOT_UNAVAILABLE:')) {
+                const [, resource, conflictDate] = msg.split(':');
+                const unitLabel = resource === 'backhoe' ? 'Komatsu PC30 Backhoe' : 'Dump Truck';
+                showToast(
+                    `Sorry, our ${unitLabel} just filled up for ${formatReadableDate(conflictDate)}. Please pick another date.`,
+                    'error'
+                );
+            } else {
+                showToast('Could not submit booking. Please check your connection and try again.', 'error');
+            }
         } finally {
             if (submitBtn) {
                 submitBtn.disabled = false;
@@ -1376,23 +1608,26 @@ function renderReceiptModal(ticket) {
     const refInput = document.getElementById('payment-ref-input');
     const refStatus = document.getElementById('payment-ref-status');
 
+    const c = ticket.customer || {};
+    const d = ticket.details || {};
+
     if (ticketEl) ticketEl.textContent = ticket.ticketId;
     if (refInput) refInput.value = '';
     if (refStatus) refStatus.textContent = '';
 
-    const paymentLabel = ticket.paymentMethod === 'COD'
+    const paymentLabel = d.paymentMethod === 'COD'
         ? 'Cash on Delivery (COD)'
         : 'GCash / Bank Transfer';
 
     if (qrBox) {
-        qrBox.style.display = ticket.paymentMethod === 'COD' ? 'none' : 'block';
+        qrBox.style.display = d.paymentMethod === 'COD' ? 'none' : 'block';
     }
 
     if (summaryEl) {
-        const itemsHtml = (ticket.items || []).map(item => `
+        const itemsHtml = (d.items || []).map(item => `
             <div class="ticket-item-row">
-                <span>${item.label}</span>
-                <strong>${typeof item.amount === 'number' ? formatPeso(item.amount) : item.amount}</strong>
+                <span>${escapeHtml(item.label)}</span>
+                <strong>${typeof item.amount === 'number' ? formatPeso(item.amount) : escapeHtml(item.amount)}</strong>
             </div>
         `).join('');
 
@@ -1400,37 +1635,37 @@ function renderReceiptModal(ticket) {
             <div class="ticket-grid">
                 <div>
                     <small>Customer</small>
-                    <strong>${ticket.customerName}</strong>
+                    <strong>${escapeHtml(c.name)}</strong>
                 </div>
                 <div>
                     <small>Mobile</small>
-                    <strong>${ticket.customerPhone}</strong>
+                    <strong>${escapeHtml(c.phone)}</strong>
                 </div>
                 <div>
                     <small>Service</small>
-                    <strong>${ticket.serviceType}</strong>
+                    <strong>${escapeHtml(ticket.serviceType)}</strong>
                 </div>
                 <div>
                     <small>Preferred Date</small>
-                    <strong>${formatReadableDate(ticket.preferredDate)}</strong>
+                    <strong>${escapeHtml(formatReadableDate(d.date))}</strong>
                 </div>
                 <div>
                     <small>Barangay</small>
-                    <strong>${ticket.barangay}</strong>
+                    <strong>${escapeHtml(d.barangay)}</strong>
                 </div>
                 <div>
                     <small>Payment Method</small>
-                    <strong>${paymentLabel}</strong>
+                    <strong>${escapeHtml(paymentLabel)}</strong>
                 </div>
                 <div class="ticket-span-2">
                     <small>Site Address</small>
-                    <strong>${ticket.address}</strong>
+                    <strong>${escapeHtml(c.address)}</strong>
                 </div>
             </div>
             <div class="ticket-items">${itemsHtml}</div>
             <div class="ticket-total-row">
                 <span>Total Estimate</span>
-                <span>${ticket.totalEstimate}</span>
+                <span>${escapeHtml(d.total)}</span>
             </div>
         `;
     }
@@ -1449,20 +1684,18 @@ function initReceiptActions() {
                 showToast('Please enter your GCash or bank reference number first.', 'error');
                 return;
             }
-            if (!state.lastTicket?.docId) return;
+            if (!state.lastTicket?.ticketId) return;
 
             saveRefBtn.disabled = true;
             try {
-                await updateDoc(doc(db, 'orders', state.lastTicket.docId), {
-                    paymentRef: refVal
-                });
+                await DbService.savePaymentReference(state.lastTicket.ticketId, refVal);
                 state.lastTicket.paymentRef = refVal;
                 if (statusEl) {
                     statusEl.style.color = '#047857';
                     statusEl.textContent = `Saved Ref #: ${refVal}`;
                 }
                 showToast('Payment reference attached to your ticket!', 'success');
-            } catch (err) {
+            } catch (_) {
                 showToast('Could not save reference right now.', 'error');
             } finally {
                 saveRefBtn.disabled = false;
@@ -1503,27 +1736,32 @@ function initReceiptActions() {
 }
 
 function buildShareMessage(t) {
+    const c = t.customer || {};
+    const d = t.details || {};
     const lines = [
         `GBC DAVAO DISPATCH TICKET: ${t.ticketId}`,
         `Service: ${t.serviceType}`,
-        `Name: ${t.customerName} (${t.customerPhone})`,
-        `Date: ${formatReadableDate(t.preferredDate)}`,
-        `Location: ${t.barangay} - ${t.address}`,
-        ...(t.pinnedCoords ? [`Map Pin: https://maps.google.com/?q=${t.pinnedCoords.lat},${t.pinnedCoords.lng}`] : []),
+        `Name: ${c.name} (${c.phone})`,
+        `Date: ${formatReadableDate(d.date)}`,
+        `Location: ${d.barangay} - ${c.address}`,
+        ...(d.pinnedCoords ? [`Map Pin: https://maps.google.com/?q=${d.pinnedCoords.lat},${d.pinnedCoords.lng}`] : []),
         '---',
-        ...(t.items || []).map(i => `• ${i.label}: ${typeof i.amount === 'number' ? formatPeso(i.amount) : i.amount}`),
-        `Total Estimate: ${t.totalEstimate}`,
-        `Payment: ${t.paymentMethod === 'COD' ? 'Cash on Delivery (COD)' : 'GCash / Bank Transfer'}${t.paymentRef ? ` (Ref: ${t.paymentRef})` : ''}`,
-        ...(t.notes ? [`Notes: ${t.notes}`] : [])
+        ...(d.items || []).map(i => `• ${i.label}: ${typeof i.amount === 'number' ? formatPeso(i.amount) : i.amount}`),
+        `Total Estimate: ${d.total}`,
+        `Payment: ${d.paymentMethod === 'COD' ? 'Cash on Delivery (COD)' : 'GCash / Bank Transfer'}${t.paymentRef ? ` (Ref: ${t.paymentRef})` : ''}`,
+        ...(c.notes ? [`Notes: ${c.notes}`] : [])
     ];
     return lines.join('\n');
 }
 
 function downloadQuotePng(t) {
+    const c = t.customer || {};
+    const d = t.details || {};
+    const items = d.items || [];
+
     const canvas = document.createElement('canvas');
     const width = 760;
-    const itemCount = (t.items || []).length;
-    const height = 560 + itemCount * 36;
+    const height = 560 + items.length * 36;
     canvas.width = width;
     canvas.height = height;
 
@@ -1563,16 +1801,16 @@ function downloadQuotePng(t) {
 
     ctx.fillStyle = '#047857';
     ctx.textAlign = 'right';
-    ctx.fillText(`${t.serviceType.toUpperCase()} • ${formatReadableDate(t.preferredDate)}`, width - 58, 182);
+    ctx.fillText(`${t.serviceType.toUpperCase()} • ${formatReadableDate(d.date)}`, width - 58, 182);
     ctx.textAlign = 'left';
 
     // Customer Info
     let y = 242;
     const metaRows = [
-        ['Customer:', `${t.customerName} (${t.customerPhone})`],
-        ['Barangay:', t.barangay],
-        ['Site Address:', t.address],
-        ['Payment:', `${t.paymentMethod === 'COD' ? 'Cash on Delivery (COD)' : 'GCash / Bank Transfer'}${t.paymentRef ? ' • Ref: ' + t.paymentRef : ''}`]
+        ['Customer:', `${c.name} (${c.phone})`],
+        ['Barangay:', d.barangay],
+        ['Site Address:', c.address],
+        ['Payment:', `${d.paymentMethod === 'COD' ? 'Cash on Delivery (COD)' : 'GCash / Bank Transfer'}${t.paymentRef ? ' • Ref: ' + t.paymentRef : ''}`]
     ];
 
     metaRows.forEach(([label, val]) => {
@@ -1582,7 +1820,7 @@ function downloadQuotePng(t) {
 
         ctx.fillStyle = '#0E1116';
         ctx.font = '700 15px Inter, sans-serif';
-        ctx.fillText(String(val).slice(0, 58), 165, y);
+        ctx.fillText(String(val ?? '').slice(0, 58), 165, y);
         y += 32;
     });
 
@@ -1596,7 +1834,7 @@ function downloadQuotePng(t) {
     y += 34;
 
     // Line Items
-    (t.items || []).forEach(item => {
+    items.forEach(item => {
         ctx.fillStyle = '#334155';
         ctx.font = '500 15px Inter, sans-serif';
         ctx.fillText(item.label, 40, y);
@@ -1623,7 +1861,7 @@ function downloadQuotePng(t) {
     ctx.fillStyle = '#047857';
     ctx.font = '800 22px Plus Jakarta Sans, Inter, sans-serif';
     ctx.textAlign = 'right';
-    ctx.fillText(t.totalEstimate, width - 60, y + 39);
+    ctx.fillText(d.total, width - 60, y + 39);
     ctx.textAlign = 'left';
 
     const link = document.createElement('a');
