@@ -2567,12 +2567,19 @@ input:focus, select:focus, textarea:focus {
     grid-template-columns: repeat(7, minmax(0, 1fr));
     gap: 0.45rem;
 }
-
+@media (max-width: 960px) {
+    .fleet-cards-grid {
+        grid-template-columns: repeat(7, minmax(128px, 1fr));
+        overflow-x: auto;
+        padding-bottom: 4px;
+    }
+}
 .fleet-day-card {
+    min-width: 0;
     background: #FFFFFF;
     border: 1px solid var(--border);
     border-radius: 10px;
-    padding: 0.58rem 0.52rem;
+    padding: 0.55rem 0.45rem;
 }
 
 .fleet-day-card.is-past {
@@ -2597,29 +2604,31 @@ input:focus, select:focus, textarea:focus {
 
 .fleet-card-head {
     display: flex;
+    flex-wrap: wrap;
     justify-content: space-between;
     align-items: center;
-    gap: 0.2rem;
+    gap: 0.15rem 0.25rem;
     min-height: 24px;
     padding-bottom: 0.42rem;
     margin-bottom: 0.45rem;
     border-bottom: 1px solid var(--border);
-    white-space: nowrap;
 }
 
 .fleet-day-left {
     display: inline-flex;
     align-items: center;
-    gap: 0.28rem;
+    gap: 0.22rem;
+    white-space: nowrap;
 }
 
 .fleet-day-tag {
-    font-size: 0.6rem;
+    font-size: 0.56rem;
     font-weight: 800;
     text-transform: uppercase;
-    padding: 0.08rem 0.34rem;
+    padding: 0.08rem 0.28rem;
     border-radius: 4px;
     line-height: 1.2;
+    letter-spacing: 0.02em;
 }
 
 .tag-today { background: var(--obsidian-950); color: var(--amber-bright); }
@@ -3058,4 +3067,83 @@ input:focus, select:focus, textarea:focus {
     .form-grid-2 { grid-template-columns: 1fr; gap: 0; }
     .payment-method-group { grid-template-columns: 1fr; }
     .calc-section-grid { grid-template-columns: 1fr; }
+}
+/* =========================================
+   COMPACT SUBTLE HEADER CALL PILL (OPTION 1)
+   ========================================= */
+
+/* 1. Tone down the bright green fill into a subtle glass-navy pill */
+header a[href^="tel:"],
+.hero-header a[href^="tel:"],
+.brand-header a[href^="tel:"] {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.45rem;
+    width: auto;
+    padding: 0.55rem 1rem;
+    background: rgba(255, 255, 255, 0.10);
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    border-radius: 999px;
+    color: #FFFFFF;
+    font-size: 0.88rem;
+    font-weight: 700;
+    box-shadow: none;
+    transition: background 0.18s ease, border-color 0.18s ease;
+}
+
+header a[href^="tel:"]:hover,
+.hero-header a[href^="tel:"]:hover,
+.brand-header a[href^="tel:"]:hover {
+    background: rgba(255, 255, 255, 0.18);
+    border-color: rgba(255, 255, 255, 0.38);
+}
+
+/* Keep only the phone icon emerald green for subtle visual cue */
+header a[href^="tel:"] svg,
+.hero-header a[href^="tel:"] svg,
+.brand-header a[href^="tel:"] svg {
+    color: #34D399;
+    stroke: #34D399;
+    width: 15px;
+    height: 15px;
+    flex-shrink: 0;
+}
+
+/* 2. Mobile: Compact single-row bar instead of a full-width banner button */
+@media (max-width: 768px) {
+    /* Align the pill and "Direct Dispatch • Mon–Sun" side by side */
+    header a[href^="tel:"],
+    .hero-header a[href^="tel:"],
+    .brand-header a[href^="tel:"] {
+        width: auto !important;
+        padding: 0.42rem 0.82rem;
+        font-size: 0.8rem;
+    }
+
+    header div:has(> a[href^="tel:"]),
+    .hero-header div:has(> a[href^="tel:"]),
+    .brand-header div:has(> a[href^="tel:"]) {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.5rem;
+        width: 100%;
+        margin-top: 0.65rem;
+        padding-top: 0.6rem;
+        border-top: 1px solid rgba(255, 255, 255, 0.12);
+        text-align: left;
+    }
+
+    header div:has(> a[href^="tel:"]) small,
+    header div:has(> a[href^="tel:"]) p,
+    header div:has(> a[href^="tel:"]) span,
+    .hero-header div:has(> a[href^="tel:"]) small,
+    .hero-header div:has(> a[href^="tel:"]) p,
+    .hero-header div:has(> a[href^="tel:"]) span {
+        margin: 0;
+        font-size: 0.72rem;
+        color: rgba(255, 255, 255, 0.72);
+    }
 }
