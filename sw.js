@@ -1,9 +1,9 @@
-const CACHE_NAME = 'gbc-davao-v42';
+const CACHE_NAME = 'gbc-davao-v43';
 const ASSETS = [
   './',
   './index.html',
   './admin.html',
-  './styles.css?v=12',
+  './styles.css?v=13',
   './app.js',
   './admin.js',
   './davao-data.js',
@@ -11,7 +11,9 @@ const ASSETS = [
   './manifest.json',
   './washed-sand.jpg',
   './gravel.jpg',
-  './escombro.jpg'
+  './escombro.jpg',
+  './komatsu-pc30.jpg',
+  './gcash-qr.png'
 ];
 
 self.addEventListener('install', event => {

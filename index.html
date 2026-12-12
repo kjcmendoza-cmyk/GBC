@@ -16,7 +16,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-    <link rel="stylesheet" href="styles.css?v=12">
+    <link rel="stylesheet" href="styles.css?v=13">
     <link rel="manifest" href="manifest.json">
     <meta name="theme-color" content="#0E1116">
 
@@ -99,6 +99,7 @@
         <section id="tab-supply" class="tab-content active">
             <div class="section-header">
                 <h2>Material Supply</h2>
+                <span class="badge-green">Fixed Barangay Rates</span>
             </div>
             <p class="sub-text">Select your construction aggregate below for instant barangay delivery pricing.</p>
             
@@ -321,7 +322,10 @@
             <div class="featured-card">
                 <div class="featured-flex">
                     <div class="featured-copy">
-                        <span class="unit-tag">COMPACT EXCAVATOR</span>
+                        <div class="featured-tag-row">
+                            <span class="unit-tag">COMPACT EXCAVATOR</span>
+                            <span class="featured-rate-pill"><strong id="rental-rate">₱4,500</strong> / day</span>
+                        </div>
                         <h3>Komatsu PC30 Mini Backhoe</h3>
                         <p>Built for tight residential streets and subdivision lots where full-size backhoes cannot enter.</p>
                         <div class="spec-pills">
@@ -331,7 +335,7 @@
                         </div>
                     </div>
                     <div class="featured-photo">
-                        <img src="images/komatsu-pc30.jpg" alt="Komatsu PC30 Mini Backhoe" loading="lazy" onerror="this.parentElement.style.display='none'">
+                        <img src="komatsu-pc30.jpg" alt="Komatsu PC30 Mini Backhoe" loading="lazy" onerror="this.parentElement.style.display='none'">
                     </div>
                 </div>
             </div>
@@ -459,6 +463,18 @@
             <span class="close" onclick="closeModal('checkout-modal')">&times;</span>
             <h2>Complete Your Booking</h2>
             <p class="sub-text">Enter your delivery or site details to generate a dispatch ticket.</p>
+
+            <div class="checkout-schedule-preview">
+                <div>
+                    <small>Barangay / Area</small>
+                    <strong id="checkout-schedule-brgy">&mdash;</strong>
+                </div>
+                <div>
+                    <small>Scheduled Date</small>
+                    <strong id="checkout-schedule-date">&mdash;</strong>
+                </div>
+            </div>
+
             <form id="checkout-form">
                 <div class="form-group">
                     <label for="cust-name">Full Name</label>
@@ -471,6 +487,25 @@
                 <div class="form-group">
                     <label for="cust-address">Exact Street / Purok / Landmark</label>
                     <textarea id="cust-address" required rows="2" placeholder="e.g., Phase 2 Block 4, near Barangay Hall"></textarea>
+                </div>
+                <div class="form-group">
+                    <label>Payment Method</label>
+                    <div class="payment-method-group">
+                        <label class="payment-option-card">
+                            <input type="radio" name="payment-method" value="GCash" checked>
+                            <div class="payment-option-copy">
+                                <strong>GCash / Bank Transfer</strong>
+                                <small>Show QR code &amp; upload reference #</small>
+                            </div>
+                        </label>
+                        <label class="payment-option-card">
+                            <input type="radio" name="payment-method" value="COD">
+                            <div class="payment-option-copy">
+                                <strong>Cash on Delivery (COD)</strong>
+                                <small>Pay cash to driver upon site arrival</small>
+                            </div>
+                        </label>
+                    </div>
                 </div>
                 <div class="form-group">
                     <label for="cust-notes">Site Notes (Optional)</label>

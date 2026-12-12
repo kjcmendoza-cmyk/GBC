@@ -1,1555 +1,1634 @@
-import { getAppData } from './davao-data.js';
-import { DbService } from './firebase-config.js';
+import { db, storage } from './firebase-config.js';
+import {
+    collection,
+    addDoc,
+    doc,
+    updateDoc,
+    onSnapshot,
+    serverTimestamp
+} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+import {
+    ref,
+    uploadBytes,
+    getDownloadURL
+} from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-storage.js';
+import { DAVAO_BARANGAYS, DEFAULT_RATES } from './davao-data.js';
 
-// Optional: Put your Facebook Page username here (e.g., 'gbcdavao') so Messenger opens your page directly
-const MESSENGER_USERNAME = '100085307468701';
-
-let appData;
-let blockedDates = [];
-let availability = {};
-let map, marker;
-let state = {
-    materialQtys: {},
-    checkoutTab: null,
-    haulingPhotoBlobs: [],
-    location: {
-        lat: 7.0731,
-        lng: 125.6128,
-        address: '',
-        mapUrl: ''
+const DEFAULT_MATERIALS = [
+    {
+        id: 'washed-sand',
+        name: 'Washed Sand',
+        price: 1800,
+        inStock: true,
+        desc: 'Screened river sand for concrete & plastering',
+        image: 'washed-sand.jpg',
+        swatch: 'swatch-sand'
+    },
+    {
+        id: 'gravel',
+        name: 'Crushed Gravel (3/4")',
+        price: 2000,
+        inStock: true,
+        desc: 'Clean aggregate for slabs, footings & driveways',
+        image: 'gravel.jpg',
+        swatch: 'swatch-gravel'
+    },
+    {
+        id: 'escombro',
+        name: 'Escombro (Filling)',
+        price: 1200,
+        inStock: true,
+        desc: 'Mixed quarry fill for lot elevation & sub-base',
+        image: 'escombro.jpg',
+        swatch: 'swatch-escombro'
     }
+];
+
+const state = {
+    activeTab: 'tab-supply',
+    rates: {
+        haulingBase: DEFAULT_RATES?.haulingBase ?? 2500,
+        haulingAddon: DEFAULT_RATES?.haulingAddon ?? 2200,
+        backhoeDaily: DEFAULT_RATES?.backhoeDaily ?? 4500,
+        backhoeAddon: DEFAULT_RATES?.backhoeAddon ?? 2500,
+        trucks: DEFAULT_RATES?.trucks ?? 2,
+        backhoes: DEFAULT_RATES?.backhoes ?? 1,
+        materials: DEFAULT_RATES?.materials || DEFAULT_MATERIALS
+    },
+    quantities: {
+        'washed-sand': 0,
+        'gravel': 0,
+        'escombro': 0
+    },
+    blockedDates: [],
+    pinnedCoords: null,
+    pinnedLabel: '',
+    pendingCheckout: null,
+    lastTicket: null,
+    selectedPhotos: [],
+    calcSections: [
+        { id: 1, qty: 1, l: '', lu: 'm', w: '', wu: 'm', d: '', du: 'm' }
+    ],
+    nextSectionId: 2
 };
 
-function getLocalTodayStr() {
-    const now = new Date();
-    const offset = now.getTimezoneOffset() * 60000;
-    return new Date(now.getTime() - offset).toISOString().split('T')[0];
-}
-
-function getLocalTomorrowStr() {
-    const tomorrow = new Date();
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    const offset = tomorrow.getTimezoneOffset() * 60000;
-    return new Date(tomorrow.getTime() - offset).toISOString().split('T')[0];
-}
-
-document.addEventListener("DOMContentLoaded", async () => {
-    [appData, blockedDates, availability] = await Promise.all([
-        getAppData(),
-        DbService.getBlockedDates().catch(() => []),
-        DbService.getAvailability().catch(() => ({}))
-    ]);
-
-    initUI();
-    initMapPicker();
-    attachListeners();
-    validateAllDates();
-});
-
-function initUI() {
-    // Populate Barangays
-const brgySelects = document.querySelectorAll('.brgy-select');
-const brgyHTML = `<option value="" data-fee="0" selected disabled>-- Select Barangay / District --</option>` +
-    appData.barangays
-        .map(b => `<option value="${b.name}" data-fee="${b.fee}">${b.name}</option>`)
-        .join('');
-brgySelects.forEach(select => {
-    select.innerHTML = brgyHTML;
-});
-
-    // Populate Materials (Tab 1) with individual load steppers
-    const matGrid = document.getElementById('material-list');
-    const availableMaterials = appData.materials.filter(m => m.inStock);
-
-    const firstAvailableId = availableMaterials[0]?.id;
-    appData.materials.forEach(m => {
-        state.materialQtys[m.id] = m.id === firstAvailableId ? 1 : 0;
-    });
-    if (appData.materials.length === 0) {
-        matGrid.innerHTML = `<p class="sub-text">No materials are listed right now. Please call dispatch for updates.</p>`;
-    } else {
-        renderMaterialCards();
-    }
-
-    // Initialize Dates to tomorrow & prevent selecting past dates
-    const todayStr = getLocalTodayStr();
-    const tomorrowStr = getLocalTomorrowStr();
-
-    ['supply-date', 'hauling-date', 'rental-date'].forEach(id => {
-        const input = document.getElementById(id);
-        input.min = todayStr;
-        input.value = tomorrowStr;
-
-        const warnEl = document.createElement('small');
-        warnEl.id = `${id}-warning`;
-        warnEl.className = 'date-warning-text';
-        input.parentElement.appendChild(warnEl);
-    });
-
-    // Allow flexible PH phone formats (+639..., spaces, dashes) before JS normalization
-
-    calcSupply();
-    calcHauling();
-    calcRental();
-}
-
-function escapeHtml(str) {
-    return String(str ?? '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
-}
-
-// Loads requested on a tab = dump truck slots that booking needs
-function getRequestedTruckLoads(tab) {
-    if (tab === 'supply') {
-        return getSelectedMaterials().reduce((sum, item) => sum + item.qty, 0);
-    }
-    const inputId = tab === 'hauling' ? 'hauling-qty' : 'rental-haul-qty';
-    return Math.max(1, parseInt(document.getElementById(inputId)?.value, 10) || 1);
-}
-
-function conflictMessage(c) {
-    const resName = c.resource === 'backhoe' ? 'PC30 Backhoe' : 'Dump Truck';
-    if (c.resource === 'truck' && c.need > c.max) {
-        return `We can schedule up to ${c.max} truck load${c.max > 1 ? 's' : ''} per day. For ${c.need} loads, please split the order or call dispatch.`;
-    }
-    if (c.resource === 'truck' && c.remaining > 0) {
-        return `Only ${c.remaining} truck load${c.remaining > 1 ? 's' : ''} left on ${c.date}. Reduce your loads or choose another date.`;
-    }
-    const reason = c.notes ? ` (${c.notes})` : '';
-    return `${resName} is unavailable on ${c.date}${reason}. Please choose another date.`;
-}
-
-function addDaysToDateStr(dateStr, daysToAdd) {
-    const [y, m, d] = dateStr.split('-').map(Number);
-    const dt = new Date(y, m - 1, d + daysToAdd);
-    return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
-}
-
-function getBlockedConflict(tab) {
-    const dateInput = document.getElementById(`${tab}-date`);
-    const selectedDate = dateInput?.value;
-    if (!selectedDate) return null;
-
-    const checks = [];
-    if (tab === 'supply') {
-        checks.push({ resource: 'truck', date: selectedDate });
-    } else if (tab === 'hauling') {
-        checks.push({ resource: 'truck', date: selectedDate });
-        if (document.getElementById('hauling-backhoe').checked) {
-            checks.push({ resource: 'backhoe', date: selectedDate });
-        }
-    } else if (tab === 'rental') {
-        const days = Math.max(1, parseInt(document.getElementById('rental-qty')?.value || 1, 10));
-        for (let i = 0; i < days; i++) {
-            checks.push({ resource: 'backhoe', date: addDaysToDateStr(selectedDate, i) });
-        }
-        if (document.getElementById('rental-hauling').checked) {
-            checks.push({ resource: 'truck', date: selectedDate });
-        }
-    }
-
-    const maxTrucks = appData.fleet?.trucks || 4;
-    const maxBackhoes = appData.fleet?.backhoes || 2;
-
-    for (const check of checks) {
-        const dayUsage = availability[check.date] || {};
-        const isBackhoe = check.resource === 'backhoe';
-        const fullBlock = (isBackhoe ? dayUsage.fullBlockBackhoe : dayUsage.fullBlockTruck) || blockedDates.some(
-            b => b.date === check.date && b.resource === check.resource && (!b.units || b.units === 'all')
-        );
-        const used = (isBackhoe ? dayUsage.backhoes : dayUsage.trucks) || 0;
-        const max = isBackhoe ? maxBackhoes : maxTrucks;
-        const need = isBackhoe ? 1 : Math.max(1, getRequestedTruckLoads(tab));
-        const remaining = fullBlock ? 0 : Math.max(0, max - used);
-
-        if (need > remaining) {
-            return {
-                resource: check.resource,
-                date: check.date,
-                need,
-                max,
-                remaining,
-                notes: dayUsage.notes?.[check.resource] || (remaining === 0 ? 'Fully booked' : '')
-            };
-        }
-    }
-
-    return null;
-}
-
-function validateTabDate(tab) {
-    const warnEl = document.getElementById(`${tab}-date-warning`);
-    if (!warnEl) return null;
-
-    const conflict = getBlockedConflict(tab);
-    if (conflict) {
-        warnEl.innerText = `⚠️ ${conflictMessage(conflict)}`;
-        warnEl.style.display = 'block';
-    } else {
-        warnEl.style.display = 'none';
-    }
-    return conflict;
-}
-
-function validateAllDates() {
-    validateTabDate('supply');
-    validateTabDate('hauling');
-    validateTabDate('rental');
-}
-async function refreshLiveAvailability() {
-    const [latestBlocks, latestAvail] = await Promise.all([
-        DbService.getBlockedDates().catch(() => blockedDates),
-        DbService.getAvailability().catch(() => availability)
-    ]);
-    blockedDates = latestBlocks;
-    availability = latestAvail;
-}
-function initMapPicker() {
-    if (typeof L === 'undefined') return;
-
-    const davaoCenter = [7.0731, 125.6128];
-    map = L.map('davao-map').setView(davaoCenter, 13);
-
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        attribution: '&copy; OpenStreetMap contributors',
-        maxZoom: 19
-    }).addTo(map);
-
-    marker = L.marker(davaoCenter, { draggable: true }).addTo(map);
-
-    marker.on('dragend', () => {
-        const pos = marker.getLatLng();
-        updatePinnedLocation(pos.lat, pos.lng, true);
-    });
-
-    map.on('click', (e) => {
-        marker.setLatLng(e.latlng);
-        updatePinnedLocation(e.latlng.lat, e.latlng.lng, true);
-    });
-
-    document.getElementById('btn-use-gps').addEventListener('click', () => {
-        if (!navigator.geolocation) {
-            showToast("Geolocation is not supported by your browser.");
-            return;
-        }
-        const label = document.getElementById('map-pinned-label');
-        label.innerText = "Locating your GPS position...";
-        navigator.geolocation.getCurrentPosition(
-            (pos) => {
-                const { latitude, longitude } = pos.coords;
-                map.setView([latitude, longitude], 16);
-                marker.setLatLng([latitude, longitude]);
-                updatePinnedLocation(latitude, longitude, true);
-            },
-            () => {
-                label.innerText = "Unable to access GPS. Please search or tap the map.";
-            },
-            { enableHighAccuracy: true }
-        );
-    });
-
-    const searchInput = document.getElementById('map-search-input');
-    const resultsList = document.getElementById('map-search-results');
-    let debounceTimer;
-
-    const DAVAO_QUICK_PLACES = [
-        { name: 'Emily Homes, Cabantian, Davao City', lat: 7.1319, lng: 125.6194 },
-        { name: 'Deca Homes, Cabantian, Davao City', lat: 7.1342, lng: 125.6258 },
-        { name: 'Deca Homes, Indangan, Davao City', lat: 7.1536, lng: 125.6031 },
-        { name: 'Deca Homes, Mintal, Davao City', lat: 7.0931, lng: 125.4986 },
-        { name: 'Deca Homes, Mulig / Toril, Davao City', lat: 7.0319, lng: 125.4892 },
-        { name: 'Cabantian, Buhangin District, Davao City', lat: 7.1292, lng: 125.6225 },
-        { name: 'Indangan, Buhangin District, Davao City', lat: 7.1514, lng: 125.6053 },
-        { name: 'Buhangin Proper, Davao City', lat: 7.1156, lng: 125.6164 },
-        { name: 'Communal, Buhangin District, Davao City', lat: 7.1389, lng: 125.6361 },
-        { name: 'Tigatto, Buhangin District, Davao City', lat: 7.1317, lng: 125.5986 },
-        { name: 'Mandug, Buhangin District, Davao City', lat: 7.1636, lng: 125.5881 },
-        { name: 'Waan (GBC HQ), Buhangin District, Davao City', lat: 7.1469, lng: 125.5956, isPreset: true },
-        { name: 'Lanang / SM Lanang, Davao City', lat: 7.0991, lng: 125.6305 },
-        { name: 'J.P. Laurel Ave, Bajada, Davao City', lat: 7.0886, lng: 125.6133 },
-        { name: 'Sasa, Buhangin District, Davao City', lat: 7.1144, lng: 125.6561 },
-        { name: 'Panacan, Bunawan District, Davao City', lat: 7.1458, lng: 125.6583 },
-        { name: 'Tibungco, Bunawan District, Davao City', lat: 7.1856, lng: 125.6458 },
-        { name: 'Bunawan Proper, Davao City', lat: 7.2297, lng: 125.6369 },
-        { name: 'Roxas Avenue, Poblacion District, Davao City', lat: 7.0719, lng: 125.6131 },
-        { name: 'Barrio Obrero, Poblacion District, Davao City', lat: 7.0844, lng: 125.6169 },
-        { name: 'Agdao Public Market / District, Davao City', lat: 7.0864, lng: 125.6267 },
-        { name: 'San Pedro Street, Poblacion, Davao City', lat: 7.0644, lng: 125.6078 },
-        { name: 'Bankerohan, Poblacion District, Davao City', lat: 7.0683, lng: 125.6019 },
-        { name: 'Matina Crossing / Centerpoint, Talomo, Davao City', lat: 7.0569, lng: 125.5758 },
-        { name: 'Matina Aplaya, Talomo District, Davao City', lat: 7.0436, lng: 125.5739 },
-        { name: 'Ecoland / SM City Davao, Talomo, Davao City', lat: 7.0497, lng: 125.5883 },
-        { name: 'Ma-a, Talomo District, Davao City', lat: 7.0711, lng: 125.5867 },
-        { name: 'Bangkal, Talomo District, Davao City', lat: 7.0558, lng: 125.5564 },
-        { name: 'Talomo Proper, Davao City', lat: 7.0469, lng: 125.5486 },
-        { name: 'Puan, Talomo District, Davao City', lat: 7.0439, lng: 125.5342 },
-        { name: 'Catalunan Grande, Talomo District, Davao City', lat: 7.0853, lng: 125.5364 },
-        { name: 'Catalunan Pequeño, Talomo District, Davao City', lat: 7.0664, lng: 125.5228 },
-        { name: 'Mintal, Tugbok District, Davao City', lat: 7.0906, lng: 125.5019 },
-        { name: 'Tugbok Proper, Davao City', lat: 7.0833, lng: 125.5000 },
-        { name: 'Toril Poblacion, Davao City', lat: 7.0186, lng: 125.4956 },
-        { name: 'Calinan Poblacion, Davao City', lat: 7.1869, lng: 125.4542 }
-    ];
-
-    function getLocalMatches(query) {
-        const qLower = query.toLowerCase();
-        return DAVAO_QUICK_PLACES.filter(p => p.name.toLowerCase().includes(qLower));
-    }
-
-    async function fetchRemoteDavaoPlaces(query) {
-        const queryWords = query.toLowerCase().split(/\s+/).filter(w => w.length >= 2);
-        const matchesQuery = (name) => {
-            const lower = name.toLowerCase();
-            return lower !== 'davao city' && queryWords.some(w => lower.includes(w));
-        };
-
-        // 1. Try Photon (OpenStreetMap)
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 4500);
-        try {
-            const photonUrl = `https://photon.komoot.io/api/?q=${encodeURIComponent(query + ' Davao City')}&lat=7.0731&lon=125.6128&limit=8`;
-            const res = await fetch(photonUrl, { signal: controller.signal });
-            clearTimeout(timeoutId);
-            if (res.ok) {
-                const data = await res.json();
-                const results = (data.features || [])
-                    .filter(f => {
-                        const [lng, lat] = f.geometry.coordinates;
-                        return lat >= 6.95 && lat <= 7.45 && lng >= 125.25 && lng <= 125.70;
-                    })
-                    .map(f => {
-                        const p = f.properties;
-                        const label = [p.name, p.street, p.district || p.suburb, p.city || 'Davao City']
-                            .filter(Boolean)
-                            .filter((v, i, arr) => arr.indexOf(v) === i)
-                            .join(', ');
-                        return {
-                            lat: f.geometry.coordinates[1],
-                            lng: f.geometry.coordinates[0],
-                            name: label
-                        };
-                    })
-                    .filter(item => matchesQuery(item.name));
-                if (results.length > 0) return results;
-            }
-        } catch (_) {
-            clearTimeout(timeoutId);
-        }
-
-        // 2. Fallback to Nominatim if Photon is slow or returns no street match
-        try {
-            const nomUrl = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query + ', Davao City')}&viewbox=125.25,7.45,125.70,6.95&bounded=1&limit=6`;
-            const res = await fetch(nomUrl);
-            if (!res.ok) return [];
-            const data = await res.json();
-            return data
-                .map(item => ({
-                    lat: parseFloat(item.lat),
-                    lng: parseFloat(item.lon),
-                    name: item.display_name.split(',').slice(0, 4).join(',').trim()
-                }))
-                .filter(item => matchesQuery(item.name));
-        } catch (_) {
-            return [];
-        }
-    }
-
-    function renderPlaceResults(places) {
-        resultsList.innerHTML = '';
-        if (!places.length) {
-            resultsList.innerHTML = `<li style="color:#64748B; cursor:default;">No matching places found. Try a nearby street or barangay.</li>`;
-            resultsList.style.display = 'block';
-            return;
-        }
-        places.slice(0, 6).forEach(place => {
-            const li = document.createElement('li');
-            li.textContent = place.name;
-            li.addEventListener('click', () => selectSearchPlace(place));
-            resultsList.appendChild(li);
-        });
-        resultsList.style.display = 'block';
-    }
-
-    function selectSearchPlace(place) {
-        searchInput.value = place.name;
-        resultsList.style.display = 'none';
-        map.setView([place.lat, place.lng], 16);
-        marker.setLatLng([place.lat, place.lng]);
-        const shouldReverse = !DAVAO_QUICK_PLACES.some(p => p.name === place.name);
-        updatePinnedLocation(place.lat, place.lng, shouldReverse, place.name);
-    }
-
-    let searchSeq = 0;
-    async function runPlaceSearch() {
-        const query = searchInput.value.trim();
-        if (query.length < 3) {
-            resultsList.style.display = 'none';
-            return [];
-        }
-
-        const seq = ++searchSeq;
-        const localMatches = getLocalMatches(query);
-
-        if (localMatches.length > 0) {
-            renderPlaceResults(localMatches);
-        } else {
-            resultsList.innerHTML = `<li style="color:#64748B; cursor:default;">Searching Davao City...</li>`;
-            resultsList.style.display = 'block';
-        }
-
-        const remoteMatches = await fetchRemoteDavaoPlaces(query);
-        if (seq !== searchSeq) return localMatches;
-
-        const combined = [...localMatches];
-        for (const r of remoteMatches) {
-            if (!combined.some(m => m.name.toLowerCase() === r.name.toLowerCase())) {
-                combined.push(r);
-            }
-        }
-
-        renderPlaceResults(combined);
-        return combined;
-    }
-
-    searchInput.addEventListener('input', () => {
-        clearTimeout(debounceTimer);
-        debounceTimer = setTimeout(runPlaceSearch, 350);
-    });
-
-    searchInput.addEventListener('keydown', async (e) => {
-        if (e.key === 'Enter') {
-            e.preventDefault();
-            clearTimeout(debounceTimer);
-            await runPlaceSearch();
-        }
-    });
-
-    document.addEventListener('click', (e) => {
-        if (!e.target.closest('.map-search-wrap')) {
-            resultsList.style.display = 'none';
-        }
-    });
-}
-
-let reverseGeocodeTimer;
-function updatePinnedLocation(lat, lng, reverseLookup = true, presetAddress = '') {
-    const label = document.getElementById('map-pinned-label');
-    const resultsList = document.getElementById('map-search-results');
-    if (resultsList) resultsList.style.display = 'none';
-    const mapUrl = `https://www.google.com/maps?q=${lat.toFixed(6)},${lng.toFixed(6)}`;
-    clearTimeout(reverseGeocodeTimer);
-
-    if (!reverseLookup) {
-        state.location = { lat, lng, address: presetAddress, mapUrl };
-        label.innerHTML = `<strong>Pinned:</strong> ${escapeHtml(presetAddress)}`;
-        const custAddressEl = document.getElementById('cust-address');
-        if (custAddressEl) custAddressEl.value = presetAddress;
-        autoMatchBarangayFee(presetAddress, lat, lng);
-        return;
-    }
-
-    label.innerText = "Fetching street address...";
-    reverseGeocodeTimer = setTimeout(async () => {
-        let resolvedAddress;
-        try {
-            const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}`);
-            const data = await res.json();
-    resolvedAddress = data.display_name || presetAddress || `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
-} catch {
-    resolvedAddress = presetAddress || `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
-}
-
-        state.location = { lat, lng, address: resolvedAddress, mapUrl };
-        label.innerHTML = `<strong>Pinned:</strong> ${escapeHtml(resolvedAddress)}`;
-
-        const searchInputEl = document.getElementById('map-search-input');
-        if (searchInputEl) searchInputEl.value = resolvedAddress;
-
-        const custAddressEl = document.getElementById('cust-address');
-        if (custAddressEl) custAddressEl.value = resolvedAddress;
-
-        autoMatchBarangayFee(resolvedAddress, lat, lng);
-    }, 400);
-}
-
-function getDistanceKmFromWaan(lat, lng) {
-    const waanLat = 7.1365, waanLng = 125.6050; // Waan, Davao City HQ
-    const toRad = deg => (deg * Math.PI) / 180;
-    const dLat = toRad(lat - waanLat);
-    const dLng = toRad(lng - waanLng);
-    const a = Math.sin(dLat / 2) ** 2 +
-              Math.cos(toRad(waanLat)) * Math.cos(toRad(lat)) * Math.sin(dLng / 2) ** 2;
-    return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-}
-
-function selectBarangayByKeyword(keyword) {
-    document.querySelectorAll('.brgy-select').forEach(select => {
-        for (let i = 0; i < select.options.length; i++) {
-            if (select.options[i].value.toLowerCase().includes(keyword)) {
-                select.selectedIndex = i;
-                break;
-            }
-        }
-    });
-}
-
-function autoMatchBarangayFee(addressText, lat, lng) {
-    const lower = addressText.toLowerCase();
-
-    const zoneMap = [
-        { key: 'waan', terms: ['waan'] },
-        { key: 'calinan', terms: ['calinan', 'lacson', 'wangan', 'subasta', 'sirib', 'tamayong', 'baguio district', 'malagos', 'marilog', 'buda'] },
-        { key: 'toril', terms: ['toril', 'daliao', 'lubogan', 'lizada', 'sirawan', 'binugao', 'marapangi', 'mulig', 'catigan', 'eden', 'bayabas', 'bato'] },
-        { key: 'tugbok', terms: ['tugbok', 'mintal', 'catalunan', 'tacunan', 'ulos', 'biao', 'manambulan', 'los amigos', 'matina pangi'] },
-        { key: 'talomo', terms: ['talomo', 'matina', 'ecoland', 'maa', 'ma-a', 'bangkal', 'bago aplaya', 'bago gallera', 'dumoy', 'puan', 'ulasan', 'langub', 'magtuod'] },
-        { key: 'buhangin', terms: ['buhangin', 'cabantian', 'communal', 'indangan', 'mandug', 'tigatto', 'acacia', 'sasa', 'panacan', 'ilang', 'tibungco', 'bunawan', 'lasang', 'pampanga', 'lanang', 'damosa', 'bajad', 'mamay'] },
-        { key: 'agdao', terms: ['agdao', 'lapu-lapu', 'ubalde', 'leon garcia', 'cabaguio', 'r. castillo'] },
-        { key: 'poblacion', terms: ['poblacion', 'san pedro', 'claveria', 'rojas', 'roxas', 'obrero', 'bankerohan', 'bucana', 'bolton', 'jacinto', 'quirino', 'torres'] }
-    ];
-
-    const matchedZone = zoneMap.find(z => z.terms.some(t => lower.includes(t)));
-
-    if (matchedZone) {
-        selectBarangayByKeyword(matchedZone.key);
-    } else if (typeof lat === 'number' && typeof lng === 'number') {
-        // Fallback by straight-line distance from Waan HQ so outer pins never default to ₱0
-        const km = getDistanceKmFromWaan(lat, lng);
-        if (km > 22) selectBarangayByKeyword('calinan');
-        else if (km > 13) selectBarangayByKeyword('toril');
-        else selectBarangayByKeyword('buhangin');
-    }
-
-    calcSupply();
-    calcHauling();
-    calcRental();
-}
-
-function panMapToBarangay(brgyName) {
-    if (!map || !marker) return;
-
-    // Reset any previous pin so stale coordinates/URLs aren't sent with the new barangay
-    if (state.location.address || state.location.mapUrl) {
-        state.location = { lat: 7.0731, lng: 125.6128, address: '', mapUrl: '' };
-        const label = document.getElementById('map-pinned-label');
-        if (label) {
-            label.innerText = "Barangay changed — tap the map or drag the pin to mark your exact drop-off/site spot.";
-        }
-        const searchInput = document.getElementById('map-search-input');
-        if (searchInput) searchInput.value = '';
-    }
-
-    const lower = brgyName.toLowerCase();
-    const coords = {
-        waan: [7.1469, 125.5956],
-        poblacion: [7.0644, 125.6078],
-        agdao: [7.0864, 125.6267],
-        buhangin: [7.1156, 125.6164],
-        talomo: [7.0544, 125.5683],
-        toril: [7.0186, 125.4956],
-        tugbok: [7.0833, 125.5000],
-        calinan: [7.1869, 125.4542]
-    };
-    const key = Object.keys(coords).find(k => lower.includes(k));
-    if (key) {
-        map.setView(coords[key], 14);
-        marker.setLatLng(coords[key]);
-    }
-}
-function compressImage(file, maxDimension = 640, quality = 0.6) {
-    return new Promise((resolve, reject) => {
-        const img = new Image();
-        const objectUrl = URL.createObjectURL(file);
-
-        img.onload = () => {
-            URL.revokeObjectURL(objectUrl);
-            let { width, height } = img;
-            if (width > maxDimension || height > maxDimension) {
-                if (width > height) {
-                    height = Math.round((height * maxDimension) / width);
-                    width = maxDimension;
-                } else {
-                    width = Math.round((width * maxDimension) / height);
-                    height = maxDimension;
-                }
-            }
-
-            const canvas = document.createElement('canvas');
-            canvas.width = width;
-            canvas.height = height;
-            const ctx = canvas.getContext('2d');
-            ctx.drawImage(img, 0, 0, width, height);
-
-            canvas.toBlob(
-                (blob) => (blob ? resolve(blob) : reject(new Error('Image compression failed'))),
-                'image/jpeg',
-                quality
-            );
-        };
-
-        img.onerror = () => {
-            URL.revokeObjectURL(objectUrl);
-            reject(new Error('Invalid image file'));
-        };
-
-        img.src = objectUrl;
-    });
-}
-
-function attachListeners() {
-    // Tab Navigation + Move Map Widget to Active Tab
-    document.querySelectorAll('.tab-btn').forEach(btn => {
-        btn.addEventListener('click', () => {
-            const targetSection = document.getElementById(btn.dataset.target);
-            if (!targetSection) return;
-
-            document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-            document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
-            btn.classList.add('active');
-            targetSection.classList.add('active');
-
-            const slot = targetSection.querySelector('.map-slot');
-            const mapWrapper = document.getElementById('map-picker-wrapper');
-            if (slot && mapWrapper && map) {
-                slot.appendChild(mapWrapper);
-                setTimeout(() => map.invalidateSize(), 50);
-            }
-
-            updateMobileCheckoutBar();
-        });
-    });
-
-    document.getElementById('mobile-checkout-btn')?.addEventListener('click', () => {
-        const activeTarget = document.querySelector('.tab-btn.active')?.dataset.target || 'tab-supply';
-        const tabKey = activeTarget.replace('tab-', '');
-        prepareCheckout(tabKey);
-    });
-
-    // Material Per-Card Steppers & Full-Card Tap (0 -> 1)
-    document.getElementById('material-list').addEventListener('click', (e) => {
-        const minusBtn = e.target.closest('.mat-minus');
-        const plusBtn = e.target.closest('.mat-plus');
-        const card = e.target.closest('.mat-card');
-        if (!card || card.classList.contains('is-out')) return;
-
-        const id = (minusBtn || plusBtn || card).dataset.id;
-        const current = state.materialQtys[id] || 0;
-
-        if (minusBtn) {
-            state.materialQtys[id] = Math.max(0, current - 1);
-        } else if (plusBtn) {
-            state.materialQtys[id] = current + 1;
-        } else if (current === 0) {
-            // Tapping anywhere on an unselected card adds 1 load
-            state.materialQtys[id] = 1;
-        } else {
-            return;
-        }
-
-        renderMaterialCards();
-        calcSupply();
-    });
-
-    // Steppers (Hauling & Rental)
-    const bindStepper = (minusId, plusId, inputId, callback) => {
-        document.getElementById(minusId).addEventListener('click', () => {
-            const v = parseInt(document.getElementById(inputId).value, 10);
-            if (v > 1) {
-                document.getElementById(inputId).value = v - 1;
-                callback();
-            }
-        });
-        document.getElementById(plusId).addEventListener('click', () => {
-            const input = document.getElementById(inputId);
-            const v = parseInt(input.value, 10);
-            const max = input.max ? parseInt(input.max, 10) : Infinity;
-            if (v < max) {
-                input.value = v + 1;
-                callback();
-            }
-        });
-    };
-    bindStepper('hauling-minus', 'hauling-plus', 'hauling-qty', calcHauling);
-    bindStepper('rental-minus', 'rental-plus', 'rental-qty', () => {
-    calcRental();
-    validateTabDate('rental');
-});
-    bindStepper('rental-haul-minus', 'rental-haul-plus', 'rental-haul-qty', calcRental);
-
-    // Date change validation
-    document.getElementById('supply-date').addEventListener('change', () => validateTabDate('supply'));
-    document.getElementById('hauling-date').addEventListener('change', () => validateTabDate('hauling'));
-    document.getElementById('rental-date').addEventListener('change', () => validateTabDate('rental'));
-
-    // Dynamic Selects & Checkboxes
-    document.getElementById('supply-brgy').addEventListener('change', (e) => {
-        panMapToBarangay(e.target.value);
-        calcSupply();
-    });
-
-    document.getElementById('hauling-brgy').addEventListener('change', (e) => {
-        panMapToBarangay(e.target.value);
-        calcHauling();
-    });
-    document.getElementById('hauling-backhoe').addEventListener('change', (e) => {
-        document.getElementById('hauling-backhoe-row').style.display = e.target.checked ? 'flex' : 'none';
-        calcHauling();
-        validateTabDate('hauling');
-    });
-
-    document.getElementById('rental-brgy').addEventListener('change', (e) => {
-        panMapToBarangay(e.target.value);
-        calcRental();
-    });
-document.getElementById('rental-hauling').addEventListener('change', (e) => {
-    document.getElementById('rental-hauling-options').style.display = e.target.checked ? 'flex' : 'none';
-    document.getElementById('rental-haul-row').style.display = e.target.checked ? 'flex' : 'none';
-    calcRental();
-    validateTabDate('rental');
-});
-    // Multi-Section Volume Calculator
-    addCalcSectionRow();
-
-    document.getElementById('btn-add-section').addEventListener('click', () => {
-        addCalcSectionRow();
-    });
-
-    const calcSectionsEl = document.getElementById('calc-sections');
-    calcSectionsEl.addEventListener('input', runVolumeCalc);
-    calcSectionsEl.addEventListener('change', runVolumeCalc);
-    calcSectionsEl.addEventListener('click', (e) => {
-        const removeBtn = e.target.closest('.btn-remove-section');
-        if (!removeBtn) return;
-        removeBtn.closest('.calc-section-card').remove();
-        [...calcSectionsEl.children].forEach((card, i) => {
-            card.querySelector('.calc-section-header span').textContent = `Section #${i + 1}`;
-        });
-        runVolumeCalc();
-    });
-
-    document.getElementById('calc-purpose').addEventListener('change', () => {
-        const isConcrete = document.getElementById('calc-purpose').value === 'concrete';
-        document.getElementById('calc-wastage-wrap').style.display = isConcrete ? 'inline-flex' : 'none';
-        runVolumeCalc();
-    });
-
-    document.getElementById('calc-wastage').addEventListener('change', runVolumeCalc);
-
-    document.getElementById('btn-apply-calc').addEventListener('click', () => {
-    const result = runVolumeCalc();
-    if (!result || result.totalVol <= 0) {
-        showToast("Please enter valid dimensions in at least one section first.");
-        return;
-    }
-
-    const wanted = result.purpose === 'concrete'
-        ? { sand: result.sandLoads, gravel: result.gravelLoads }
-        : result.purpose === 'filling'
-            ? { escombro: result.loads }
-            : { [result.purpose]: result.loads };
-
-    const names = { sand: 'Washed Sand', gravel: 'Crushed Gravel', escombro: 'Filling (Escombro)' };
-    const unavailable = Object.keys(wanted)
-        .filter(id => !appData.materials.some(m => m.id === id && m.inStock))
-        .map(id => names[id] || id);
-
-    if (unavailable.length) {
-        showToast(`${unavailable.join(' and ')} ${unavailable.length > 1 ? 'are' : 'is'} out of stock. Your current selection was not changed.`);
-        return;
-    }
-
-    Object.keys(state.materialQtys).forEach(k => { state.materialQtys[k] = 0; });
-    Object.assign(state.materialQtys, wanted);
-
-    renderMaterialCards();
-    calcSupply();
-    showToast('Estimated loads applied to your order.', 'success');
-});
-
-    // Hauling Photo Compression & Preview
-    document.getElementById('hauling-photos').addEventListener('change', async function () {
-        const preview = document.getElementById('photo-preview');
-        preview.innerHTML = '';
-        state.haulingPhotoBlobs = [];
-
-        const files = [...this.files].slice(0, 3);
-        for (const file of files) {
-            try {
-                const compressedBlob = await compressImage(file);
-                state.haulingPhotoBlobs.push(compressedBlob);
-
-                const img = document.createElement('img');
-                img.src = URL.createObjectURL(compressedBlob);
-                preview.appendChild(img);
-            } catch (err) {
-                console.error("Photo compression error:", err);
-            }
-        }
-    });
-
-    // Checkout Form Submit
-    document.getElementById('checkout-form').addEventListener('submit', handleCheckoutSubmit);
-}
-
-function toMeters(val, unit) {
-    if (unit === 'ft') return val * 0.3048;
-    if (unit === 'in') return val * 0.0254;
-    if (unit === 'cm') return val * 0.01;
-    return val;
-}
-
-const MATERIAL_VISUALS = {
-  sand: {
-    photo: 'washed-sand.jpg',
-    fallbackClass: 'swatch-sand',
-    desc: 'Screened river sand for concrete & plastering'
-  },
-  gravel: {
-    photo: 'gravel.jpg',
-    fallbackClass: 'swatch-gravel',
-    desc: '3/4" crushed aggregates for slabs & footings'
-  },
-  escombro: {
-    photo: 'escombro.jpg',
-    fallbackClass: 'swatch-escombro',
-    desc: 'Compacting limestone fill for lot elevation'
-  }
-};
-
-function getMaterialVisual(mat) {
-  const key = `${mat.id || ''} ${mat.name || ''}`.toLowerCase();
-  if (key.includes('gravel')) return MATERIAL_VISUALS.gravel;
-  if (key.includes('escombro') || key.includes('fill')) return MATERIAL_VISUALS.escombro;
-  return MATERIAL_VISUALS.sand;
-}
-
-function buildMaterialCardHtml(mat, qty, formattedPrice) {
-  const vis = getMaterialVisual(mat);
-  const inStock = Boolean(mat.inStock);
-  const isSelected = inStock && qty > 0;
-  const name = escapeHtml(mat.name);
-  const id = escapeHtml(mat.id);
-  return `
-    <div class="mat-card ${isSelected ? 'selected' : ''} ${inStock ? '' : 'is-out'}" data-id="${id}">
-      <div class="mat-photo-wrap ${vis.fallbackClass}">
-        <img src="${escapeHtml(mat.image || vis.photo)}" alt="${name}" loading="lazy" onerror="this.style.display='none'">
-        <span class="stock-badge ${inStock ? 'is-in' : 'is-none'}">${inStock ? 'In Stock' : 'Out of Stock'}</span>
-        ${isSelected ? `
-        <span class="mat-selected-badge">
-          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
-          <span>Selected</span>
-        </span>` : ''}
-      </div>
-      <div class="mat-card-body">
-        <div class="mat-card-top">
-          <h4>${name}</h4>
-          <span class="mat-desc">${escapeHtml(mat.desc || vis.desc)}</span>
-          <p>${formattedPrice} <small>/ load</small></p>
-        </div>
-        <div class="mat-card-stepper">
-          <button type="button" class="mat-minus" data-id="${id}" aria-label="Decrease ${name}" ${inStock ? '' : 'disabled'}>&minus;</button>
-          <span>${qty} ${qty === 1 ? 'load' : 'loads'}</span>
-          <button type="button" class="mat-plus" data-id="${id}" aria-label="Increase ${name}" ${inStock ? '' : 'disabled'}>+</button>
-        </div>
-      </div>
-    </div>
-  `;
-}
-function renderMaterialCards() {
-    const matGrid = document.getElementById('material-list');
-
-    matGrid.innerHTML = appData.materials.map(m => {
-        const qty = m.inStock ? (state.materialQtys[m.id] || 0) : 0;
-        const formattedPrice = `₱${Number(m.price || 0).toLocaleString('en-PH')}`;
-        return buildMaterialCardHtml(m, qty, formattedPrice);
-    }).join('');
-}
-
-function addCalcSectionRow() {
-    const container = document.getElementById('calc-sections');
-    const index = container.children.length + 1;
-    const row = document.createElement('div');
-    row.className = 'calc-section-card';
-    row.innerHTML = `
-        <div class="calc-section-header">
-            <span>Section #${index}</span>
-            ${index > 1 ? '<button type="button" class="btn-remove-section">Remove ×</button>' : ''}
-        </div>
-        <label class="calc-qty-row">
-            <span class="calc-field-label">Identical units</span>
-            <input type="number" class="calc-qty-input calc-sec-qty" value="1" min="1" step="1">
-        </label>
-        <div class="calc-section-grid">
-            <div>
-                <span class="calc-field-label">Length</span>
-                <div class="calc-dim-pair">
-                    <input type="number" class="calc-sec-l" placeholder="0" step="0.01" min="0">
-                    <select class="calc-sec-l-unit">
-                        <option value="m" selected>m</option>
-                        <option value="ft">ft</option>
-                        <option value="in">in</option>
-                        <option value="cm">cm</option>
-                    </select>
-                </div>
-            </div>
-            <div>
-                <span class="calc-field-label">Width</span>
-                <div class="calc-dim-pair">
-                    <input type="number" class="calc-sec-w" placeholder="0" step="0.01" min="0">
-                    <select class="calc-sec-w-unit">
-                        <option value="m" selected>m</option>
-                        <option value="ft">ft</option>
-                        <option value="in">in</option>
-                        <option value="cm">cm</option>
-                    </select>
-                </div>
-            </div>
-            <div>
-                <span class="calc-field-label">Depth</span>
-                <div class="calc-dim-pair">
-                    <input type="number" class="calc-sec-d" placeholder="0" step="0.01" min="0">
-                    <select class="calc-sec-d-unit">
-                        <option value="in" selected>in</option>
-                        <option value="m">m</option>
-                        <option value="ft">ft</option>
-                        <option value="cm">cm</option>
-                    </select>
-                </div>
-            </div>
-        </div>
-    `;
-    container.appendChild(row);
-}
-
-function runVolumeCalc() {
-    const purpose = document.getElementById('calc-purpose').value;
-    const breakdown = document.getElementById('calc-breakdown');
-    const rows = document.querySelectorAll('#calc-sections .calc-section-card');
-
-    let rawVol = 0;
-    rows.forEach(row => {
-        const qty = Math.max(1, parseFloat(row.querySelector('.calc-sec-qty').value || 1));
-        const l = toMeters(parseFloat(row.querySelector('.calc-sec-l').value || 0), row.querySelector('.calc-sec-l-unit').value);
-        const w = toMeters(parseFloat(row.querySelector('.calc-sec-w').value || 0), row.querySelector('.calc-sec-w-unit').value);
-        const d = toMeters(parseFloat(row.querySelector('.calc-sec-d').value || 0), row.querySelector('.calc-sec-d-unit').value);
-        if (l > 0 && w > 0 && d > 0) {
-            rawVol += qty * l * w * d;
-        }
-    });
-
-    if (rawVol <= 0) {
-        breakdown.innerHTML = 'Enter dimensions above to estimate loads.';
-        return null;
-    }
-
-    if (purpose === 'concrete') {
-        const addWastage = document.getElementById('calc-wastage').checked;
-        const adjVol = addWastage ? rawVol * 1.05 : rawVol;
-        const sandVol = adjVol * 0.50;
-        const gravelVol = adjVol * 1.00;
-        const sandLoads = Math.max(1, Math.ceil(sandVol / 2.8));
-        const gravelLoads = Math.max(1, Math.ceil(gravelVol / 2.8));
-        const cementBags = Math.ceil(adjVol * 9);
-
-        breakdown.innerHTML = `
-            <span class="calc-kicker">Estimated concrete${addWastage ? ' (+5% wastage)' : ''}</span>
-            <strong class="calc-volume">${adjVol.toFixed(2)} m³</strong>
-            <div class="calc-load-row"><span>Washed Sand · ${sandVol.toFixed(2)} m³</span><strong>${sandLoads} load${sandLoads > 1 ? 's' : ''}</strong></div>
-            <div class="calc-load-row"><span>Crushed Gravel · ${gravelVol.toFixed(2)} m³</span><strong>${gravelLoads} load${gravelLoads > 1 ? 's' : ''}</strong></div>
-            <span class="calc-ref">Hardware ref: ~<strong>${cementBags} bags</strong> of 40kg cement (at 9 bags/m³)</span>
-        `;
-        return { purpose, totalVol: adjVol, sandLoads, gravelLoads };
-    }
-
-    const factor = purpose === 'filling' ? 1.25 : 1.10;
-    const label = purpose === 'filling' ? 'incl. 25% compaction' : 'incl. 10% leveling';
-    const targetLabels = {
-        filling: 'Filling (Escombro)',
-        gravel: 'Crushed Gravel',
-        sand: 'Washed Sand'
-    };
-    const targetName = targetLabels[purpose] || 'Crushed Gravel';
-    const reqVol = rawVol * factor;
-    const loads = Math.max(1, Math.ceil(reqVol / 2.8));
-
-    breakdown.innerHTML = `
-        <span class="calc-kicker">Required volume (${label})</span>
-        <strong class="calc-volume">${reqVol.toFixed(2)} m³</strong>
-        <div class="calc-load-row"><span>${targetName}</span><strong>${loads} load${loads > 1 ? 's' : ''}</strong></div>
-    `;
-    return { purpose, totalVol: reqVol, loads };
-}
-
-function getFee(selectId) {
-    const sel = document.getElementById(selectId);
-    return parseFloat(sel.options[sel.selectedIndex]?.dataset.fee || 0);
-}
-
-function getSelectedMaterials() {
-    return appData.materials
-        .filter(m => m.inStock && (state.materialQtys[m.id] || 0) > 0)
-        .map(m => ({ ...m, qty: state.materialQtys[m.id] }));
-}
-
-function calcSupply() {
-    const selected = getSelectedMaterials();
-    const totalLoads = selected.reduce((sum, item) => sum + item.qty, 0);
-    const matCost = selected.reduce((sum, item) => sum + (item.price * item.qty), 0);
-    const unitDelFee = getFee('supply-brgy');
-    const delFee = totalLoads > 0 ? unitDelFee * totalLoads : 0;
-    const total = matCost + delFee;
-
-    document.getElementById('supply-mat-cost').innerText = `₱${matCost.toLocaleString()}`;
-    document.getElementById('supply-del-fee').innerText = unitDelFee > 0 && totalLoads > 1
-        ? `₱${delFee.toLocaleString()} (₱${unitDelFee.toLocaleString()} × ${totalLoads})`
-        : `₱${delFee.toLocaleString()}`;
-   document.getElementById('supply-total').innerText = `₱${total.toLocaleString()}`;
-    document.getElementById('supply-checkout-btn')?.classList.toggle('is-muted', totalLoads === 0);
-    document.getElementById('supply-vol-estimate').innerText = totalLoads > 0
-        ? `${totalLoads} Load${totalLoads > 1 ? 's' : ''} (~${(totalLoads * 2.8).toFixed(1)} – ${(totalLoads * 3.0).toFixed(1)} cu.m.)`
-        : '0 Loads selected';
-    validateTabDate('supply');
-    updateMobileCheckoutBar();
-}
-
-function calcHauling() {
-    const qty = parseInt(document.getElementById('hauling-qty').value, 10);
-    const baseFee = appData.rates.haulingBase * qty;
-    const addBackhoe = document.getElementById('hauling-backhoe').checked;
-    const backhoeFee = addBackhoe ? appData.rates.backhoeAddon : 0;
-    const unitLocFee = getFee('hauling-brgy');
-    const locFee = unitLocFee * qty;
-    const total = baseFee + backhoeFee + locFee;
-
-    document.getElementById('hauling-fee').innerText = `₱${baseFee.toLocaleString()}`;
-    document.getElementById('hauling-backhoe-fee').innerText = `₱${backhoeFee.toLocaleString()}`;
-    document.getElementById('hauling-loc-fee').innerText = unitLocFee > 0 && qty > 1
-        ? `₱${locFee.toLocaleString()} (₱${unitLocFee.toLocaleString()} × ${qty})`
-        : `₱${locFee.toLocaleString()}`;
-    document.getElementById('hauling-total').innerText = `₱${total.toLocaleString()}`;
-    validateTabDate('hauling');
-    updateMobileCheckoutBar();
-}
-
-function calcRental() {
-    const days = parseInt(document.getElementById('rental-qty').value, 10);
-    const baseFee = appData.rates.backhoeDaily * days;
-    const mobFee = getFee('rental-brgy');
-    const addHaul = document.getElementById('rental-hauling').checked;
-    const haulQty = parseInt(document.getElementById('rental-haul-qty').value, 10);
-    const haulFee = addHaul ? (appData.rates.haulingAddon * haulQty) : 0;
-    const total = baseFee + mobFee + haulFee;
-
-    document.getElementById('rental-base').innerText = `₱${baseFee.toLocaleString()}`;
-    document.getElementById('rental-mob').innerText = `₱${mobFee.toLocaleString()}`;
-    document.getElementById('rental-haul-fee').innerText = `₱${haulFee.toLocaleString()}`;
-    document.getElementById('rental-total').innerText = `₱${total.toLocaleString()}`;
-    const rateEl = document.getElementById('rental-rate');
-    if (rateEl) rateEl.innerText = `₱${Number(appData.rates.backhoeDaily || 0).toLocaleString('en-PH')}`;
-    validateTabDate('rental');
-    updateMobileCheckoutBar();
-}
-function updateMobileCheckoutBar() {
-    const barTotal = document.getElementById('mobile-bar-total');
-    const barMeta = document.getElementById('mobile-bar-meta');
-    const mobileBtn = document.getElementById('mobile-checkout-btn');
-    if (!barTotal || !barMeta) return;
-
-    const activeTarget = document.querySelector('.tab-btn.active')?.dataset.target || 'tab-supply';
-    mobileBtn?.classList.remove('is-muted');
-
-    if (activeTarget === 'tab-supply') {
-        const totalLoads = getSelectedMaterials().reduce((sum, item) => sum + item.qty, 0);
-        barTotal.innerText = document.getElementById('supply-total').innerText;
-        barMeta.innerText = totalLoads > 0
-            ? `${totalLoads} load${totalLoads > 1 ? 's' : ''} • Sand & Gravel`
-            : 'Select a material';
-        mobileBtn?.classList.toggle('is-muted', totalLoads === 0);
-        
-    } else if (activeTarget === 'tab-hauling') {
-        const loads = parseInt(document.getElementById('hauling-qty').value, 10) || 1;
-        barTotal.innerText = document.getElementById('hauling-total').innerText;
-        barMeta.innerText = `${loads} load${loads > 1 ? 's' : ''} • Debris Hauling`;
-    } else if (activeTarget === 'tab-rental') {
-        const days = parseInt(document.getElementById('rental-qty').value, 10) || 1;
-        barTotal.innerText = document.getElementById('rental-total').innerText;
-        barMeta.innerText = `${days} day${days > 1 ? 's' : ''} • PC30 Backhoe`;
-    }
-}
-function renderReceiptCard(summaryText) {
-    const container = document.getElementById('receipt-summary');
-    if (!container) return;
-
-    const lines = String(summaryText || '').split('\n').map(l => l.trim()).filter(Boolean);
-    const metaRows = [];
-    const itemRows = [];
-    let totalAmount = '';
-    let paymentRef = '';
-
-    for (const rawLine of lines) {
-        const line = rawLine.replace(/^\*+|\*+$/g, '').trim();
-        if (!line || line === 'ORDER DETAILS:' || line.startsWith('📍 Map Pin:')) continue;
-        if (line.startsWith('Payment Ref:')) {
-            paymentRef = line.replace('Payment Ref:', '').trim();
-        } else if (/^Total Est/i.test(line) && line.includes(':')) {
-            totalAmount = line.split(':').slice(1).join(':').trim();
-        } else if (line.startsWith('-') || line.startsWith('•')) {
-            const clean = line.replace(/^[-•]\s*/, '');
-            const idx = clean.lastIndexOf(':');
-            if (idx > -1) {
-                itemRows.push({ label: clean.slice(0, idx).trim(), amount: clean.slice(idx + 1).trim() });
-            } else {
-                itemRows.push({ label: clean, amount: '' });
-            }
-        } else if (line.includes(':') && !line.startsWith('http')) {
-            const idx = line.indexOf(':');
-            const key = line.slice(0, idx).trim();
-            const val = line.slice(idx + 1).trim();
-            if (val && !/ticket|ref/i.test(key)) {
-                metaRows.push({ key, val });
-            }
-        }
-    }
-
-    container.innerHTML = `
-        <div class="ticket-grid">
-            ${metaRows.map(r => `
-                <div class="${r.val.length > 26 ? 'ticket-span-2' : ''}">
-                    <small>${escapeHtml(r.key)}</small>
-                    <strong>${escapeHtml(r.val)}</strong>
-                </div>
-            `).join('')}
-            ${paymentRef ? `
-                <div class="ticket-span-2">
-                    <small>Payment Reference</small>
-                    <strong class="ticket-ref">✓ ${escapeHtml(paymentRef)}</strong>
-                </div>
-            ` : ''}
-        </div>
-        ${itemRows.length ? `
-            <div class="ticket-items">
-                ${itemRows.map(i => `
-                    <div class="ticket-item-row">
-                        <span>${escapeHtml(i.label)}</span>
-                        <strong>${escapeHtml(i.amount)}</strong>
-                    </div>
-                `).join('')}
-            </div>
-        ` : ''}
-        ${totalAmount ? `
-            <div class="ticket-total-row">
-                <span>Estimated Total</span>
-                <strong>${escapeHtml(totalAmount)}</strong>
-            </div>
-        ` : ''}
-    `;
-}
+let mapInstance = null;
+let mapMarker = null;
 let toastTimer = null;
-function showToast(message, type = 'error') {
+
+// =========================================
+// HELPERS & FORMATTING
+// =========================================
+function formatPeso(amount) {
+    return '₱' + Number(amount || 0).toLocaleString('en-PH', {
+        minimumFractionDigits: 0,
+        maximumFractionDigits: 2
+    });
+}
+
+function getTodayISO() {
+    const now = new Date();
+    const offset = now.getTimezoneOffset();
+    const local = new Date(now.getTime() - offset * 60000);
+    return local.toISOString().split('T')[0];
+}
+
+function formatReadableDate(isoDate) {
+    if (!isoDate) return '—';
+    const [y, m, d] = isoDate.split('-').map(Number);
+    if (!y || !m || !d) return isoDate;
+    const dateObj = new Date(y, m - 1, d);
+    return dateObj.toLocaleDateString('en-PH', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric'
+    });
+}
+
+function showToast(message, type = 'default') {
     const toast = document.getElementById('app-toast');
     if (!toast) return;
-
     toast.textContent = message;
-    toast.className = `app-toast show toast-${type}`;
-
+    toast.className = 'app-toast show' + (type === 'error' ? ' toast-error' : type === 'success' ? ' toast-success' : '');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
         toast.classList.remove('show');
     }, 3400);
 }
-window.prepareCheckout = async function (tab) {
-    if (tab === 'supply' && getSelectedMaterials().length === 0) {
-        showToast("Please select at least 1 load of material.");
-        return;
-    }
-
-    const brgySelect = document.getElementById(`${tab}-brgy`);
-    if (!brgySelect?.value) {
-        showToast("Please select your Barangay / District (or pin your site on the map).");
-        brgySelect?.focus();
-        return;
-    }
-
-    await refreshLiveAvailability();
-
-    const conflict = validateTabDate(tab);
-    if (conflict) {
-        showToast(conflictMessage(conflict));
-        return;
-    }
-
-    const dateValue = document.getElementById(`${tab}-date`).value;
-    if (!dateValue) {
-        showToast('Please choose a preferred date.');
-        document.getElementById(`${tab}-date`).focus();
-        return;
-    }
-    const dateEl = document.getElementById('checkout-schedule-date');
-    const brgyEl = document.getElementById('checkout-schedule-brgy');
-    if (dateEl) dateEl.innerText = dateValue;
-    if (brgyEl) brgyEl.innerText = brgySelect.value;
-
-    state.checkoutTab = tab;
-    document.getElementById('checkout-modal').style.display = 'flex';
-};
 
 window.closeModal = function (id) {
-    document.getElementById(id).style.display = 'none';
+    const el = document.getElementById(id);
+    if (el) el.style.display = 'none';
 };
 
-function normalizePhPhone(raw) {
-    const digits = raw.replace(/\D/g, '');
-    if (/^09\d{9}$/.test(digits)) return digits;
-    if (/^639\d{9}$/.test(digits)) return '0' + digits.slice(2);
-    if (/^9\d{9}$/.test(digits)) return '0' + digits;
-    return null;
+function getAllBarangays() {
+    const list = Array.isArray(DAVAO_BARANGAYS) ? [...DAVAO_BARANGAYS] : [];
+    const hasOther = list.some(b => /other|custom|outer/i.test(b.name || ''));
+    if (!hasOther) {
+        list.push({
+            name: 'Other / Outer Davao Area (Custom Quote)',
+            district: 'Outer / Custom',
+            deliveryFee: 0,
+            haulingSurcharge: 0,
+            mobilizationFee: 0,
+            customQuote: true
+        });
+    }
+    return list;
 }
 
-async function handleCheckoutSubmit(e) {
-    e.preventDefault();
-    const btn = e.target.querySelector('button[type="submit"]');
+function findBarangay(name) {
+    if (!name) return null;
+    return getAllBarangays().find(b => b.name === name) || null;
+}
 
-    const normalizedPhone = normalizePhPhone(document.getElementById('cust-phone').value);
-    if (!normalizedPhone) {
-        showToast("Please enter a valid Philippine mobile number (e.g., 0917 123 4567 or 917 123 4567).");
+function getBarangayFee(brgy, feeKey) {
+    if (!brgy) return { isSelected: false, isCustom: false, amount: 0 };
+    const raw = Number(brgy[feeKey] ?? brgy.deliveryFee ?? 0);
+    const isCustom = Boolean(
+        brgy.customQuote ||
+        brgy.isCustom ||
+        /other|custom|outer|paquibato|marilog/i.test(brgy.name || '') ||
+        raw <= 0
+    );
+    return {
+        isSelected: true,
+        isCustom,
+        amount: isCustom ? 0 : raw
+    };
+}
+
+// =========================================
+// INITIALIZATION & FIRESTORE SYNC
+// =========================================
+document.addEventListener('DOMContentLoaded', () => {
+    initTabs();
+    populateBarangaySelects();
+    initDates();
+    renderMaterials();
+    initCalculator();
+    initSteppersAndInputs();
+    initPhotoUpload();
+    initCheckoutForm();
+    initReceiptActions();
+    initMap();
+    subscribeFirestore();
+    recalculateAll();
+});
+
+function subscribeFirestore() {
+    try {
+        onSnapshot(doc(db, 'settings', 'rates'), (snap) => {
+            if (snap.exists()) {
+                const data = snap.data();
+                state.rates = {
+                    ...state.rates,
+                    ...data,
+                    materials: Array.isArray(data.materials) && data.materials.length
+                        ? mergeMaterialMetadata(data.materials)
+                        : state.rates.materials
+                };
+                const rentalRateEl = document.getElementById('rental-rate');
+                if (rentalRateEl) {
+                    rentalRateEl.textContent = formatPeso(state.rates.backhoeDaily);
+                }
+                renderMaterials();
+                recalculateAll();
+            }
+        });
+
+        onSnapshot(collection(db, 'blocked_dates'), (snap) => {
+            state.blockedDates = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+        });
+    } catch (err) {
+        console.warn('Firestore live sync fallback active:', err);
+    }
+}
+
+function mergeMaterialMetadata(firestoreMats) {
+    return firestoreMats.map((m, idx) => {
+        const fallback = DEFAULT_MATERIALS.find(d => d.id === m.id || d.name.toLowerCase() === (m.name || '').toLowerCase()) || DEFAULT_MATERIALS[idx] || DEFAULT_MATERIALS[0];
+        return {
+            ...fallback,
+            ...m,
+            id: m.id || fallback.id,
+            inStock: m.inStock !== false
+        };
+    });
+}
+
+// =========================================
+// TABS & MAP SLOT MANAGEMENT
+// =========================================
+function initTabs() {
+    const buttons = document.querySelectorAll('.tab-btn');
+    const contents = document.querySelectorAll('.tab-content');
+
+    buttons.forEach(btn => {
+        btn.addEventListener('click', () => {
+            const target = btn.dataset.target;
+            if (!target) return;
+
+            buttons.forEach(b => b.classList.remove('active'));
+            contents.forEach(c => c.classList.remove('active'));
+
+            btn.classList.add('active');
+            const activeSection = document.getElementById(target);
+            if (activeSection) {
+                activeSection.classList.add('active');
+                const slot = activeSection.querySelector('.map-slot');
+                const mapWrapper = document.getElementById('map-picker-wrapper');
+                if (slot && mapWrapper && !slot.contains(mapWrapper)) {
+                    slot.appendChild(mapWrapper);
+                    if (mapInstance) {
+                        setTimeout(() => mapInstance.invalidateSize(), 120);
+                    }
+                }
+            }
+
+            state.activeTab = target;
+            updateMobileBar();
+        });
+    });
+}
+
+// =========================================
+// BARANGAYS & DATES
+// =========================================
+function populateBarangaySelects() {
+    const selects = document.querySelectorAll('.brgy-select');
+    const barangays = getAllBarangays();
+
+    const groups = new Map();
+    barangays.forEach(b => {
+        const dist = b.district || 'Davao City';
+        if (!groups.has(dist)) groups.set(dist, []);
+        groups.get(dist).push(b);
+    });
+
+    selects.forEach(sel => {
+        const prevVal = sel.value;
+        sel.innerHTML = '';
+
+        const placeholder = document.createElement('option');
+        placeholder.value = '';
+        placeholder.textContent = '-- Select Barangay --';
+        sel.appendChild(placeholder);
+
+        groups.forEach((items, district) => {
+            const optgroup = document.createElement('optgroup');
+            optgroup.label = district;
+            items.forEach(b => {
+                const opt = document.createElement('option');
+                opt.value = b.name;
+                const feeInfo = getBarangayFee(b, 'deliveryFee');
+                opt.textContent = feeInfo.isCustom
+                    ? `${b.name}`
+                    : `${b.name} (+${formatPeso(feeInfo.amount)}/load)`;
+                optgroup.appendChild(opt);
+            });
+            sel.appendChild(optgroup);
+        });
+
+        if (prevVal) sel.value = prevVal;
+
+        sel.addEventListener('change', (e) => {
+            const chosen = e.target.value;
+            selects.forEach(other => {
+                if (other !== e.target) other.value = chosen;
+            });
+            recalculateAll();
+        });
+    });
+}
+
+function initDates() {
+    const today = getTodayISO();
+    const dateIds = ['supply-date', 'hauling-date', 'rental-date'];
+    dateIds.forEach(id => {
+        const input = document.getElementById(id);
+        if (!input) return;
+        input.min = today;
+        input.addEventListener('change', (e) => {
+            const val = e.target.value;
+            dateIds.forEach(otherId => {
+                const other = document.getElementById(otherId);
+                if (other && other !== e.target && !other.value) {
+                    other.value = val;
+                }
+            });
+            checkBlockedDateWarning(val);
+            updateMobileBar();
+        });
+    });
+}
+
+function checkBlockedDateWarning(dateStr) {
+    if (!dateStr) return;
+    const blocked = state.blockedDates.find(b => b.date === dateStr && (b.units === 'all' || !b.units));
+    if (blocked) {
+        showToast(`Note: ${formatReadableDate(dateStr)} has limited/blocked fleet (${blocked.notes || 'Full schedule'}).`, 'error');
+    }
+}
+
+// =========================================
+// MATERIAL CARDS (TAB 1)
+// =========================================
+function renderMaterials() {
+    const grid = document.getElementById('material-list');
+    if (!grid) return;
+
+    grid.innerHTML = '';
+    state.rates.materials.forEach(mat => {
+        const inStock = mat.inStock !== false;
+        if (!inStock) {
+            state.quantities[mat.id] = 0;
+        }
+        const qty = state.quantities[mat.id] || 0;
+
+        const card = document.createElement('div');
+        card.className = 'mat-card' + (qty > 0 ? ' selected' : '') + (!inStock ? ' is-out' : '');
+
+        card.innerHTML = `
+            <div class="mat-photo-wrap ${mat.swatch || 'swatch-sand'}">
+                <span class="stock-badge ${inStock ? 'is-in' : 'is-none'}">${inStock ? 'In Stock' : 'Out of Stock'}</span>
+                ${qty > 0 && inStock ? `
+                    <span class="mat-selected-badge">
+                        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+                        <span>${qty} Selected</span>
+                    </span>
+                ` : ''}
+                <img src="${mat.image || 'washed-sand.jpg'}" alt="${mat.name}" loading="lazy" onerror="this.style.display='none'">
+            </div>
+            <div class="mat-card-body">
+                <div class="mat-card-top">
+                    <h4>${mat.name}</h4>
+                    <span class="mat-desc">${mat.desc || 'Per ~3.0 cu.m. dump truck load'}</span>
+                    <p>${formatPeso(mat.price)} <small>/ load</small></p>
+                </div>
+                <div class="mat-card-stepper">
+                    <button type="button" data-action="dec" aria-label="Decrease ${mat.name}">&minus;</button>
+                    <span>${qty} ${qty === 1 ? 'load' : 'loads'}</span>
+                    <button type="button" data-action="inc" aria-label="Increase ${mat.name}">+</button>
+                </div>
+            </div>
+        `;
+
+        card.addEventListener('click', (e) => {
+            if (!inStock) {
+                showToast(`${mat.name} is currently out of stock.`, 'error');
+                return;
+            }
+            const btn = e.target.closest('button[data-action]');
+            if (btn) {
+                e.stopPropagation();
+                if (btn.dataset.action === 'inc') {
+                    state.quantities[mat.id] = (state.quantities[mat.id] || 0) + 1;
+                } else if (btn.dataset.action === 'dec') {
+                    state.quantities[mat.id] = Math.max(0, (state.quantities[mat.id] || 0) - 1);
+                }
+            } else if ((state.quantities[mat.id] || 0) === 0) {
+                state.quantities[mat.id] = 1;
+            }
+            renderMaterials();
+            recalculateAll();
+        });
+
+        grid.appendChild(card);
+    });
+}
+
+// =========================================
+// FOREMAN VOLUME CALCULATOR
+// =========================================
+function initCalculator() {
+    const purposeSel = document.getElementById('calc-purpose');
+    const addBtn = document.getElementById('btn-add-section');
+    const wastageChk = document.getElementById('calc-wastage');
+    const wastageWrap = document.getElementById('calc-wastage-wrap');
+    const applyBtn = document.getElementById('btn-apply-calc');
+
+    if (purposeSel) {
+        purposeSel.addEventListener('change', () => {
+            if (wastageWrap) {
+                wastageWrap.style.display = purposeSel.value === 'concrete' ? 'inline-flex' : 'none';
+            }
+            updateCalculatorOutput();
+        });
+    }
+
+    if (wastageChk) {
+        wastageChk.addEventListener('change', updateCalculatorOutput);
+    }
+
+    if (addBtn) {
+        addBtn.addEventListener('click', () => {
+            state.calcSections.push({
+                id: state.nextSectionId++,
+                qty: 1,
+                l: '',
+                lu: 'm',
+                w: '',
+                wu: 'm',
+                d: '',
+                du: 'm'
+            });
+            renderCalcSections();
+            updateCalculatorOutput();
+        });
+    }
+
+    if (applyBtn) {
+        applyBtn.addEventListener('click', applyCalculatorLoads);
+    }
+
+    renderCalcSections();
+    updateCalculatorOutput();
+}
+
+function toMeters(val, unit) {
+    const num = parseFloat(val);
+    if (!num || num <= 0) return 0;
+    if (unit === 'ft') return num * 0.3048;
+    if (unit === 'in') return num * 0.0254;
+    if (unit === 'cm') return num * 0.01;
+    return num;
+}
+
+function renderCalcSections() {
+    const container = document.getElementById('calc-sections');
+    if (!container) return;
+
+    container.innerHTML = '';
+    state.calcSections.forEach((sec, index) => {
+        const card = document.createElement('div');
+        card.className = 'calc-section-card';
+        card.innerHTML = `
+            <div class="calc-section-header">
+                <span>Section ${index + 1}</span>
+                ${state.calcSections.length > 1
+                    ? `<button type="button" class="btn-remove-section" data-id="${sec.id}">Remove</button>`
+                    : ''}
+            </div>
+            <div class="calc-qty-row">
+                <label class="calc-field-label">Identical Units / Count</label>
+                <input type="number" class="calc-qty-input" data-field="qty" min="1" value="${sec.qty}">
+            </div>
+            <div class="calc-section-grid">
+                <div>
+                    <span class="calc-field-label">Length</span>
+                    <div class="calc-dim-pair">
+                        <input type="number" step="any" min="0" placeholder="0" data-field="l" value="${sec.l}">
+                        <select data-field="lu">
+                            <option value="m" ${sec.lu === 'm' ? 'selected' : ''}>m</option>
+                            <option value="ft" ${sec.lu === 'ft' ? 'selected' : ''}>ft</option>
+                            <option value="in" ${sec.lu === 'in' ? 'selected' : ''}>in</option>
+                            <option value="cm" ${sec.lu === 'cm' ? 'selected' : ''}>cm</option>
+                        </select>
+                    </div>
+                </div>
+                <div>
+                    <span class="calc-field-label">Width</span>
+                    <div class="calc-dim-pair">
+                        <input type="number" step="any" min="0" placeholder="0" data-field="w" value="${sec.w}">
+                        <select data-field="wu">
+                            <option value="m" ${sec.wu === 'm' ? 'selected' : ''}>m</option>
+                            <option value="ft" ${sec.wu === 'ft' ? 'selected' : ''}>ft</option>
+                            <option value="in" ${sec.wu === 'in' ? 'selected' : ''}>in</option>
+                            <option value="cm" ${sec.wu === 'cm' ? 'selected' : ''}>cm</option>
+                        </select>
+                    </div>
+                </div>
+                <div>
+                    <span class="calc-field-label">Thickness / Depth</span>
+                    <div class="calc-dim-pair">
+                        <input type="number" step="any" min="0" placeholder="0" data-field="d" value="${sec.d}">
+                        <select data-field="du">
+                            <option value="m" ${sec.du === 'm' ? 'selected' : ''}>m</option>
+                            <option value="ft" ${sec.du === 'ft' ? 'selected' : ''}>ft</option>
+                            <option value="in" ${sec.du === 'in' ? 'selected' : ''}>in</option>
+                            <option value="cm" ${sec.du === 'cm' ? 'selected' : ''}>cm</option>
+                        </select>
+                    </div>
+                </div>
+            </div>
+        `;
+
+        const removeBtn = card.querySelector('.btn-remove-section');
+        if (removeBtn) {
+            removeBtn.addEventListener('click', () => {
+                state.calcSections = state.calcSections.filter(s => s.id !== sec.id);
+                renderCalcSections();
+                updateCalculatorOutput();
+            });
+        }
+
+        card.querySelectorAll('input, select').forEach(el => {
+            el.addEventListener('input', () => {
+                const field = el.dataset.field;
+                sec[field] = field === 'qty' ? Math.max(1, parseInt(el.value, 10) || 1) : el.value;
+                updateCalculatorOutput();
+            });
+            el.addEventListener('change', () => {
+                const field = el.dataset.field;
+                sec[field] = field === 'qty' ? Math.max(1, parseInt(el.value, 10) || 1) : el.value;
+                updateCalculatorOutput();
+            });
+        });
+
+        container.appendChild(card);
+    });
+}
+
+function computeCalculatedLoads() {
+    let rawVol = 0;
+    state.calcSections.forEach(sec => {
+        const l = toMeters(sec.l, sec.lu);
+        const w = toMeters(sec.w, sec.wu);
+        const d = toMeters(sec.d, sec.du);
+        const qty = Math.max(1, parseInt(sec.qty, 10) || 1);
+        rawVol += l * w * d * qty;
+    });
+
+    const purpose = document.getElementById('calc-purpose')?.value || 'concrete';
+    const addWastage = document.getElementById('calc-wastage')?.checked ?? true;
+    const LOAD_CAPACITY = 2.8; // Conservative compacted/settled volume per ~3.0 cu.m. dump truck
+
+    if (rawVol <= 0) {
+        return { rawVol: 0, adjustedVol: 0, loads: {} };
+    }
+
+    if (purpose === 'concrete') {
+        const factor = addWastage ? 1.05 : 1.0;
+        const concreteVol = rawVol * factor;
+        const sandVol = concreteVol * 0.45;
+        const gravelVol = concreteVol * 0.90;
+        return {
+            rawVol,
+            adjustedVol: concreteVol,
+            loads: {
+                'washed-sand': Math.max(1, Math.ceil(sandVol / LOAD_CAPACITY)),
+                'gravel': Math.max(1, Math.ceil(gravelVol / LOAD_CAPACITY))
+            },
+            note: `1:2:4 mix (~${sandVol.toFixed(2)} m³ sand, ~${gravelVol.toFixed(2)} m³ gravel)`
+        };
+    }
+
+    if (purpose === 'filling') {
+        const fillVol = rawVol * 1.25;
+        return {
+            rawVol,
+            adjustedVol: fillVol,
+            loads: {
+                'escombro': Math.max(1, Math.ceil(fillVol / LOAD_CAPACITY))
+            },
+            note: 'Includes +25% compaction allowance for lot filling'
+        };
+    }
+
+    if (purpose === 'gravel') {
+        const gravelVol = rawVol * 1.10;
+        return {
+            rawVol,
+            adjustedVol: gravelVol,
+            loads: {
+                'gravel': Math.max(1, Math.ceil(gravelVol / LOAD_CAPACITY))
+            },
+            note: 'Includes +10% grading & leveling allowance'
+        };
+    }
+
+    const sandVol = rawVol * 1.10;
+    return {
+        rawVol,
+        adjustedVol: sandVol,
+        loads: {
+            'washed-sand': Math.max(1, Math.ceil(sandVol / LOAD_CAPACITY))
+        },
+        note: 'Includes +10% bedding & leveling allowance'
+    };
+}
+
+function updateCalculatorOutput() {
+    const box = document.getElementById('calc-breakdown');
+    if (!box) return;
+
+    const result = computeCalculatedLoads();
+    if (result.rawVol <= 0) {
+        box.innerHTML = 'Enter dimensions above to estimate loads.';
         return;
     }
 
-    btn.disabled = true;
-    btn.innerText = "Processing...";
+    const matNames = {
+        'washed-sand': 'Washed Sand',
+        'gravel': 'Crushed Gravel (3/4")',
+        'escombro': 'Escombro (Filling)'
+    };
 
+    const rowsHtml = Object.entries(result.loads).map(([id, count]) => `
+        <div class="calc-load-row">
+            <span>${matNames[id] || id}</span>
+            <strong>${count} ${count === 1 ? 'load' : 'loads'}</strong>
+        </div>
+    `).join('');
+
+    box.innerHTML = `
+        <span class="calc-kicker">Estimated Volume</span>
+        <span class="calc-volume">${result.adjustedVol.toFixed(2)} cu.m.</span>
+        ${rowsHtml}
+        <span class="calc-ref">${result.note}</span>
+    `;
+}
+
+function applyCalculatorLoads() {
+    const result = computeCalculatedLoads();
+    if (result.rawVol <= 0) {
+        showToast('Enter project dimensions first to calculate loads.', 'error');
+        return;
+    }
+
+    let skippedOutOfStock = [];
+    Object.entries(result.loads).forEach(([id, count]) => {
+        const mat = state.rates.materials.find(m => m.id === id);
+        if (mat && mat.inStock === false) {
+            skippedOutOfStock.push(mat.name);
+        } else {
+            state.quantities[id] = count;
+        }
+    });
+
+    renderMaterials();
+    recalculateAll();
+
+    if (skippedOutOfStock.length) {
+        showToast(`Applied available loads. ${skippedOutOfStock.join(', ')} is currently out of stock.`, 'error');
+    } else {
+        showToast('Recommended loads applied to your material order!', 'success');
+    }
+}
+
+// =========================================
+// STEPPERS & ADD-ONS (TABS 2 & 3)
+// =========================================
+function initSteppersAndInputs() {
+    bindStepper('hauling-minus', 'hauling-plus', 'hauling-qty', 1, 20, recalculateAll);
+    bindStepper('rental-minus', 'rental-plus', 'rental-qty', 1, 14, recalculateAll);
+    bindStepper('rental-haul-minus', 'rental-haul-plus', 'rental-haul-qty', 1, 20, recalculateAll);
+
+    const haulingBackhoe = document.getElementById('hauling-backhoe');
+    if (haulingBackhoe) haulingBackhoe.addEventListener('change', recalculateAll);
+
+    const rentalHauling = document.getElementById('rental-hauling');
+    const rentalHaulOpts = document.getElementById('rental-hauling-options');
+    if (rentalHauling) {
+        rentalHauling.addEventListener('change', () => {
+            if (rentalHaulOpts) {
+                rentalHaulOpts.style.display = rentalHauling.checked ? 'flex' : 'none';
+            }
+            recalculateAll();
+        });
+    }
+}
+
+function bindStepper(minusId, plusId, inputId, min, max, onChange) {
+    const minus = document.getElementById(minusId);
+    const plus = document.getElementById(plusId);
+    const input = document.getElementById(inputId);
+    if (!minus || !plus || !input) return;
+
+    minus.addEventListener('click', () => {
+        const cur = parseInt(input.value, 10) || min;
+        input.value = Math.max(min, cur - 1);
+        onChange();
+    });
+
+    plus.addEventListener('click', () => {
+        const cur = parseInt(input.value, 10) || min;
+        input.value = Math.min(max, cur + 1);
+        onChange();
+    });
+}
+
+// =========================================
+// PHOTO UPLOAD (TAB 2)
+// =========================================
+function initPhotoUpload() {
+    const input = document.getElementById('hauling-photos');
+    const preview = document.getElementById('photo-preview');
+    if (!input || !preview) return;
+
+    input.addEventListener('change', () => {
+        const files = Array.from(input.files || []).slice(0, 3);
+        if ((input.files || []).length > 3) {
+            showToast('Maximum 3 photos allowed. Keeping first 3.', 'error');
+        }
+        state.selectedPhotos = files;
+        preview.innerHTML = '';
+
+        files.forEach(file => {
+            const reader = new FileReader();
+            reader.onload = (ev) => {
+                const img = document.createElement('img');
+                img.src = ev.target.result;
+                img.alt = 'Waste pile preview';
+                preview.appendChild(img);
+            };
+            reader.readAsDataURL(file);
+        });
+    });
+}
+
+// =========================================
+// LIVE PRICE BREAKDOWN & MOBILE BAR
+// =========================================
+function getSupplySummary() {
+    let totalLoads = 0;
+    let matCost = 0;
+    const lineItems = [];
+
+    state.rates.materials.forEach(mat => {
+        const qty = mat.inStock === false ? 0 : (state.quantities[mat.id] || 0);
+        if (qty > 0) {
+            const sub = qty * Number(mat.price || 0);
+            totalLoads += qty;
+            matCost += sub;
+            lineItems.push({
+                label: `${mat.name} (${qty} ${qty === 1 ? 'load' : 'loads'})`,
+                amount: sub
+            });
+        }
+    });
+
+    const brgyName = document.getElementById('supply-brgy')?.value || '';
+    const brgy = findBarangay(brgyName);
+    const feeInfo = getBarangayFee(brgy, 'deliveryFee');
+    const delTotal = feeInfo.isSelected && !feeInfo.isCustom ? feeInfo.amount * totalLoads : 0;
+    const grandTotal = matCost + delTotal;
+
+    return {
+        totalLoads,
+        matCost,
+        brgyName,
+        feeInfo,
+        delTotal,
+        grandTotal,
+        lineItems
+    };
+}
+
+function getHaulingSummary() {
+    const wasteType = document.getElementById('hauling-type')?.value || 'Construction Debris';
+    const loads = Math.max(1, parseInt(document.getElementById('hauling-qty')?.value, 10) || 1);
+    const includeBackhoe = document.getElementById('hauling-backhoe')?.checked || false;
+    const brgyName = document.getElementById('hauling-brgy')?.value || '';
+    const brgy = findBarangay(brgyName);
+
+    const haulingFee = loads * Number(state.rates.haulingBase || 2500);
+    const backhoeFee = includeBackhoe ? Number(state.rates.backhoeAddon || 2500) : 0;
+    const feeInfo = getBarangayFee(brgy, 'haulingSurcharge');
+    const locTotal = feeInfo.isSelected && !feeInfo.isCustom ? feeInfo.amount * loads : 0;
+    const grandTotal = haulingFee + backhoeFee + locTotal;
+
+    return {
+        wasteType,
+        loads,
+        includeBackhoe,
+        brgyName,
+        haulingFee,
+        backhoeFee,
+        feeInfo,
+        locTotal,
+        grandTotal
+    };
+}
+
+function getRentalSummary() {
+    const jobType = document.getElementById('rental-job')?.value || 'Foundation';
+    const days = Math.max(1, parseInt(document.getElementById('rental-qty')?.value, 10) || 1);
+    const addHauling = document.getElementById('rental-hauling')?.checked || false;
+    const haulLoads = addHauling ? Math.max(1, parseInt(document.getElementById('rental-haul-qty')?.value, 10) || 1) : 0;
+    const brgyName = document.getElementById('rental-brgy')?.value || '';
+    const brgy = findBarangay(brgyName);
+
+    const baseCost = days * Number(state.rates.backhoeDaily || 4500);
+    const haulCost = addHauling ? haulLoads * Number(state.rates.haulingAddon || 2200) : 0;
+    const feeInfo = getBarangayFee(brgy, 'mobilizationFee');
+    const mobCost = feeInfo.isSelected && !feeInfo.isCustom ? feeInfo.amount : 0;
+    const grandTotal = baseCost + haulCost + mobCost;
+
+    return {
+        jobType,
+        days,
+        addHauling,
+        haulLoads,
+        brgyName,
+        baseCost,
+        haulCost,
+        feeInfo,
+        mobCost,
+        grandTotal
+    };
+}
+
+function recalculateAll() {
+    // 1. Supply Tab
+    const sup = getSupplySummary();
+    const volEst = document.getElementById('supply-vol-estimate');
+    if (volEst) {
+        if (sup.totalLoads === 0) {
+            volEst.textContent = '1 Load (~2.8 – 3.0 cu.m.)';
+        } else {
+            const minVol = (sup.totalLoads * 2.8).toFixed(1);
+            const maxVol = (sup.totalLoads * 3.0).toFixed(1);
+            volEst.textContent = `${sup.totalLoads} ${sup.totalLoads === 1 ? 'Load' : 'Loads'} (~${minVol} – ${maxVol} cu.m.)`;
+        }
+    }
+
+    const supMatEl = document.getElementById('supply-mat-cost');
+    const supDelEl = document.getElementById('supply-del-fee');
+    const supTotEl = document.getElementById('supply-total');
+    const supBtn = document.getElementById('supply-checkout-btn');
+
+    if (supMatEl) supMatEl.textContent = formatPeso(sup.matCost);
+    if (supDelEl) {
+        if (!sup.feeInfo.isSelected) {
+            supDelEl.textContent = 'Select barangay';
+            supDelEl.className = 'fee-placeholder';
+        } else if (sup.feeInfo.isCustom) {
+            supDelEl.textContent = 'Custom quote';
+            supDelEl.className = 'fee-placeholder';
+        } else {
+            supDelEl.textContent = sup.totalLoads > 0
+                ? `${formatPeso(sup.delTotal)} (${formatPeso(sup.feeInfo.amount)} × ${sup.totalLoads})`
+                : `${formatPeso(sup.feeInfo.amount)} / load`;
+            supDelEl.className = '';
+        }
+    }
+    if (supTotEl) {
+        supTotEl.textContent = sup.feeInfo.isCustom
+            ? `${formatPeso(sup.grandTotal)} + Delivery`
+            : formatPeso(sup.grandTotal);
+    }
+    if (supBtn) {
+        const ready = sup.totalLoads > 0 && Boolean(sup.brgyName);
+        supBtn.classList.toggle('is-muted', !ready);
+    }
+
+    // 2. Hauling Tab
+    const haul = getHaulingSummary();
+    const haulFeeEl = document.getElementById('hauling-fee');
+    const haulBhRow = document.getElementById('hauling-backhoe-row');
+    const haulBhFee = document.getElementById('hauling-backhoe-fee');
+    const haulLocEl = document.getElementById('hauling-loc-fee');
+    const haulTotEl = document.getElementById('hauling-total');
+
+    if (haulFeeEl) haulFeeEl.textContent = formatPeso(haul.haulingFee);
+    if (haulBhRow) haulBhRow.style.display = haul.includeBackhoe ? 'flex' : 'none';
+    if (haulBhFee) haulBhFee.textContent = formatPeso(haul.backhoeFee);
+    if (haulLocEl) {
+        if (!haul.feeInfo.isSelected) {
+            haulLocEl.textContent = 'Select barangay';
+            haulLocEl.className = 'fee-placeholder';
+        } else if (haul.feeInfo.isCustom) {
+            haulLocEl.textContent = 'Custom quote';
+            haulLocEl.className = 'fee-placeholder';
+        } else {
+            haulLocEl.textContent = `${formatPeso(haul.locTotal)} (${formatPeso(haul.feeInfo.amount)} × ${haul.loads})`;
+            haulLocEl.className = '';
+        }
+    }
+    if (haulTotEl) {
+        haulTotEl.textContent = haul.feeInfo.isCustom
+            ? `${formatPeso(haul.grandTotal)} + Surcharge`
+            : formatPeso(haul.grandTotal);
+    }
+
+    // 3. Rental Tab
+    const rent = getRentalSummary();
+    const rentBaseEl = document.getElementById('rental-base');
+    const rentMobEl = document.getElementById('rental-mob');
+    const rentHaulRow = document.getElementById('rental-haul-row');
+    const rentHaulFee = document.getElementById('rental-haul-fee');
+    const rentTotEl = document.getElementById('rental-total');
+
+    if (rentBaseEl) rentBaseEl.textContent = formatPeso(rent.baseCost);
+    if (rentMobEl) {
+        if (!rent.feeInfo.isSelected) {
+            rentMobEl.textContent = 'Select barangay';
+            rentMobEl.className = 'fee-placeholder';
+        } else if (rent.feeInfo.isCustom) {
+            rentMobEl.textContent = 'Custom quote';
+            rentMobEl.className = 'fee-placeholder';
+        } else {
+            rentMobEl.textContent = formatPeso(rent.mobCost);
+            rentMobEl.className = '';
+        }
+    }
+    if (rentHaulRow) rentHaulRow.style.display = rent.addHauling ? 'flex' : 'none';
+    if (rentHaulFee) rentHaulFee.textContent = formatPeso(rent.haulCost);
+    if (rentTotEl) {
+        rentTotEl.textContent = rent.feeInfo.isCustom
+            ? `${formatPeso(rent.grandTotal)} + Mobilization`
+            : formatPeso(rent.grandTotal);
+    }
+
+    updateMobileBar();
+}
+
+function updateMobileBar() {
+    const totalEl = document.getElementById('mobile-bar-total');
+    const metaEl = document.getElementById('mobile-bar-meta');
+    const btnEl = document.getElementById('mobile-checkout-btn');
+    if (!totalEl || !metaEl || !btnEl) return;
+
+    if (state.activeTab === 'tab-supply') {
+        const sup = getSupplySummary();
+        totalEl.textContent = sup.feeInfo.isCustom && sup.totalLoads > 0
+            ? `${formatPeso(sup.grandTotal)}+`
+            : formatPeso(sup.grandTotal);
+        metaEl.textContent = sup.totalLoads === 0
+            ? 'Select material loads'
+            : `${sup.totalLoads} ${sup.totalLoads === 1 ? 'load' : 'loads'}${sup.brgyName ? ' • ' + sup.brgyName : ''}`;
+        const ready = sup.totalLoads > 0 && Boolean(sup.brgyName);
+        btnEl.classList.toggle('is-muted', !ready);
+        btnEl.onclick = () => window.prepareCheckout('supply');
+    } else if (state.activeTab === 'tab-hauling') {
+        const haul = getHaulingSummary();
+        totalEl.textContent = haul.feeInfo.isCustom ? `${formatPeso(haul.grandTotal)}+` : formatPeso(haul.grandTotal);
+        metaEl.textContent = `${haul.loads} ${haul.loads === 1 ? 'load' : 'loads'} hauling${haul.brgyName ? ' • ' + haul.brgyName : ''}`;
+        btnEl.classList.toggle('is-muted', !haul.brgyName);
+        btnEl.onclick = () => window.prepareCheckout('hauling');
+    } else {
+        const rent = getRentalSummary();
+        totalEl.textContent = rent.feeInfo.isCustom ? `${formatPeso(rent.grandTotal)}+` : formatPeso(rent.grandTotal);
+        metaEl.textContent = `PC30 • ${rent.days} ${rent.days === 1 ? 'day' : 'days'}${rent.brgyName ? ' • ' + rent.brgyName : ''}`;
+        btnEl.classList.toggle('is-muted', !rent.brgyName);
+        btnEl.onclick = () => window.prepareCheckout('rental');
+    }
+}
+
+// =========================================
+// INTERACTIVE DAVAO MAP PICKER
+// =========================================
+function initMap() {
+    const mapEl = document.getElementById('davao-map');
+    if (!mapEl || typeof L === 'undefined') return;
+
+    const davaoCenter = [7.1907, 125.4553];
+    mapInstance = L.map('davao-map').setView(davaoCenter, 12);
+
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; OpenStreetMap contributors',
+        maxZoom: 19
+    }).addTo(mapInstance);
+
+    mapMarker = L.marker(davaoCenter, { draggable: true }).addTo(mapInstance);
+
+    mapInstance.on('click', (e) => {
+        setPinnedLocation(e.latlng.lat, e.latlng.lng, 'Pinned on map');
+    });
+
+    mapMarker.on('dragend', () => {
+        const pos = mapMarker.getLatLng();
+        setPinnedLocation(pos.lat, pos.lng, 'Adjusted pin location');
+    });
+
+    // GPS Button
+    const gpsBtn = document.getElementById('btn-use-gps');
+    if (gpsBtn) {
+        gpsBtn.addEventListener('click', () => {
+            if (!navigator.geolocation) {
+                showToast('GPS is not supported by your browser.', 'error');
+                return;
+            }
+            gpsBtn.disabled = true;
+            navigator.geolocation.getCurrentPosition(
+                (pos) => {
+                    gpsBtn.disabled = false;
+                    setPinnedLocation(pos.coords.latitude, pos.coords.longitude, 'Current GPS location', 16);
+                    showToast('Site location pinned via GPS!', 'success');
+                },
+                () => {
+                    gpsBtn.disabled = false;
+                    showToast('Unable to get GPS fix. You can search or tap the map instead.', 'error');
+                },
+                { enableHighAccuracy: true, timeout: 10000 }
+            );
+        });
+    }
+
+    // Search Input
+    const searchInput = document.getElementById('map-search-input');
+    const resultsList = document.getElementById('map-search-results');
+    let searchTimer = null;
+
+    if (searchInput && resultsList) {
+        searchInput.addEventListener('input', () => {
+            clearTimeout(searchTimer);
+            const q = searchInput.value.trim();
+            if (q.length < 3) {
+                resultsList.style.display = 'none';
+                return;
+            }
+            searchTimer = setTimeout(() => searchDavaoLocation(q, resultsList, searchInput), 380);
+        });
+
+        document.addEventListener('click', (e) => {
+            if (!e.target.closest('.map-search-wrap')) {
+                resultsList.style.display = 'none';
+            }
+        });
+    }
+}
+
+async function searchDavaoLocation(queryText, resultsList, searchInput) {
     try {
-        await refreshLiveAvailability();
-        const conflict = validateTabDate(state.checkoutTab);
-        if (conflict) {
-            closeModal('checkout-modal');
-            showToast(conflictMessage(conflict));
+        const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(queryText + ', Davao City, Philippines')}&limit=5`;
+        const res = await fetch(url);
+        const places = await res.json();
+
+        resultsList.innerHTML = '';
+        if (!Array.isArray(places) || places.length === 0) {
+            resultsList.style.display = 'none';
             return;
         }
 
-        const ticketId = 'GBC-' + Math.floor(100000 + Math.random() * 900000);
-        const cust = {
-            name: document.getElementById('cust-name').value.trim(),
-            phone: normalizedPhone,
-            address: document.getElementById('cust-address').value.trim(),
-            notes: document.getElementById('cust-notes').value.trim()
-        };
+        places.forEach(place => {
+            const li = document.createElement('li');
+            li.textContent = place.display_name;
+            li.addEventListener('click', () => {
+                const lat = parseFloat(place.lat);
+                const lng = parseFloat(place.lon);
+                searchInput.value = place.display_name.split(',')[0];
+                resultsList.style.display = 'none';
+                setPinnedLocation(lat, lng, place.display_name, 16);
+                matchBarangayFromText(place.display_name);
+            });
+            resultsList.appendChild(li);
+        });
 
-        let photoUrls = [];
-        if (state.checkoutTab === 'hauling' && state.haulingPhotoBlobs.length > 0) {
-            btn.innerText = `Uploading photos (${state.haulingPhotoBlobs.length})...`;
-            photoUrls = await Promise.all(
-                state.haulingPhotoBlobs.map((blob, idx) =>
-                    DbService.uploadHaulingPhoto(blob, ticketId, idx + 1)
-                )
-            );
-            btn.innerText = "Saving ticket...";
-        }
-
-        const orderData = {
-            ticketId,
-            customer: cust,
-            location: state.location,
-            photos: photoUrls,
-            status: 'pending',
-            type: state.checkoutTab
-        };
-        const payment = document.querySelector('input[name="payment-method"]:checked')?.value || 'GCash';
-
-        // Textarea line breaks would be misread as separate receipt rows
-        const addressLine = cust.address.replace(/\s*[\r\n]+\s*/g, ', ');
-        const notesLine = cust.notes.replace(/\s*[\r\n]+\s*/g, ' ');
-
-        let summaryText = `*GBC ORDER TICKET: ${ticketId}*\nName: ${cust.name}\nPhone: ${cust.phone}\nAddress: ${addressLine}\n\n*ORDER DETAILS:*\n`;
-
-        if (state.checkoutTab === 'supply') {
-            const selected = getSelectedMaterials();
-            const totalLoads = selected.reduce((sum, item) => sum + item.qty, 0);
-            const itemSummary = selected.map(item => `${item.name} (${item.qty} load${item.qty > 1 ? 's' : ''})`).join(', ');
-            const brgy = document.getElementById('supply-brgy').value;
-            const date = document.getElementById('supply-date').value;
-            const total = document.getElementById('supply-total').innerText;
-            orderData.details = { material: itemSummary, qty: totalLoads, brgy, date, total };
-            summaryText += `Service: Supply Delivery\nItems: ${itemSummary}\nTotal Loads: ${totalLoads}\nBarangay: ${brgy}\nDate: ${date}\n*Total Est: ${total}*`;
-        } else if (state.checkoutTab === 'hauling') {
-            const type = document.getElementById('hauling-type').value;
-            const qty = document.getElementById('hauling-qty').value;
-            const brgy = document.getElementById('hauling-brgy').value;
-            const date = document.getElementById('hauling-date').value;
-            const hasBackhoe = document.getElementById('hauling-backhoe').checked;
-            const total = document.getElementById('hauling-total').innerText;
-            orderData.details = { type, qty, hasBackhoe, brgy, date, total };
-            summaryText += `Service: Garbage Hauling\nType: ${type}\nLoads: ${qty}\nBackhoe Included: ${hasBackhoe ? 'Yes' : 'No'}\nBarangay: ${brgy}\nDate: ${date}\n*Total Est: ${total}*`;
-            if (photoUrls.length > 0) {
-                summaryText += `\nSite Photos: ${photoUrls.length} attached`;
-            }
-        } else if (state.checkoutTab === 'rental') {
-            const job = document.getElementById('rental-job').value;
-            const days = document.getElementById('rental-qty').value;
-            const brgy = document.getElementById('rental-brgy').value;
-            const date = document.getElementById('rental-date').value;
-            const hasHaul = document.getElementById('rental-hauling').checked;
-            const haulQty = parseInt(document.getElementById('rental-haul-qty').value, 10);
-            const total = document.getElementById('rental-total').innerText;
-            orderData.details = {
-                job,
-                equipment: 'PC30 Backhoe',
-                days,
-                hasHaul,
-                haulQty: hasHaul ? haulQty : 0,
-                brgy,
-                date,
-                total
-            };
-            const haulText = hasHaul ? `Yes (${haulQty} load${haulQty > 1 ? 's' : ''})` : 'No';
-            summaryText += `Service: Equipment Rental\nUnit: PC30 Backhoe\nJob: ${job}\nDays: ${days}\nHauling Added: ${haulText}\nBarangay: ${brgy}\nStart Date: ${date}\n*Total Est: ${total}*`;
-        }
-
-        orderData.details.payment = payment;
-        summaryText = summaryText.replace('\n*Total Est', `\nPayment: ${payment}\n*Total Est`);
-        if (notesLine) summaryText += `\n\nNotes: ${notesLine}`;
-        if (state.location.mapUrl) summaryText += `\n📍 Map Pin: ${state.location.mapUrl}`;
-
-        // Build slot requests for this booking
-        const slotRequests = [];
-        const start = orderData.details.date;
-        const loads = Math.max(1, parseInt(orderData.details.qty, 10) || 1);
-        if (state.checkoutTab === 'supply') {
-            orderData.truckUnits = loads;
-            slotRequests.push({ date: start, resource: 'truck', count: loads });
-        } else if (state.checkoutTab === 'hauling') {
-            orderData.truckUnits = loads;
-            slotRequests.push({ date: start, resource: 'truck', count: loads });
-            if (orderData.details.hasBackhoe) {
-                slotRequests.push({ date: start, resource: 'backhoe', count: 1 });
-            }
-        } else if (state.checkoutTab === 'rental') {
-            const days = Math.max(1, parseInt(orderData.details.days || 1, 10));
-            for (let i = 0; i < days; i++) {
-                slotRequests.push({ date: addDaysToDateStr(start, i), resource: 'backhoe', count: 1 });
-            }
-            if (orderData.details.hasHaul) {
-                const haulLoads = Math.max(1, orderData.details.haulQty || 1);
-                orderData.truckUnits = haulLoads;
-                slotRequests.push({ date: start, resource: 'truck', count: haulLoads });
-            }
-        }
-
-        const fleetLimits = {
-            trucks: appData.fleet?.trucks || 4,
-            backhoes: appData.fleet?.backhoes || 2
-        };
-
-        try {
-            await DbService.reserveAndSaveOrder(orderData, slotRequests, fleetLimits);
-        } catch (txErr) {
-            if (txErr.message?.startsWith('SLOT_UNAVAILABLE:')) {
-                const [, res, conflictDate] = txErr.message.split(':');
-                const resName = res === 'backhoe' ? 'PC30 Backhoe' : 'Dump Truck';
-                await refreshLiveAvailability();
-                validateTabDate(state.checkoutTab);
-                closeModal('checkout-modal');
-                showToast(`Sorry, the ${resName} was just booked for ${conflictDate}. Please choose another date.`);
-                return;
-            }
-            throw txErr;
-        }
-
-        closeModal('checkout-modal');
-        document.getElementById('receipt-ticket').innerText = ticketId;
-        renderReceiptCard(summaryText);
-        const qrBox = document.getElementById('qr-payment-box');
-        if (qrBox) qrBox.style.display = payment === 'GCash' ? 'block' : 'none';
-        document.getElementById('receipt-modal').style.display = 'flex';
-
-        // Upgrade #2: Download Official Quote as PNG
-        document.getElementById('btn-download-quote').onclick = () => {
-            downloadQuoteImage(ticketId, summaryText);
-        };
-
-        // Upgrade #3: Save GCash / Bank Payment Reference & attach to ticket summary
-        const refInput = document.getElementById('payment-ref-input');
-        const refStatus = document.getElementById('payment-ref-status');
-        const saveRefBtn = document.getElementById('btn-save-ref');
-
-        const syncShareActions = (updatedSummary) => {
-            const nextEncoded = encodeURIComponent(updatedSummary);
-            document.getElementById('btn-download-quote').onclick = () => {
-                downloadQuoteImage(ticketId, updatedSummary);
-            };
-            document.getElementById('btn-whatsapp').onclick = () => {
-                window.open(`https://wa.me/639174347647?text=${nextEncoded}`, '_blank');
-            };
-            document.getElementById('btn-messenger').onclick = () => {
-                const messengerUrl = MESSENGER_USERNAME
-                    ? `https://m.me/${MESSENGER_USERNAME}`
-                    : `https://m.me/`;
-                navigator.clipboard.writeText(updatedSummary).then(() => {
-                    showToast("Order details copied to clipboard! Paste them in the chat.");
-                    window.open(messengerUrl, '_blank');
-                }).catch(() => {
-                    window.open(messengerUrl, '_blank');
-                });
-            };
-        };
-
-        syncShareActions(summaryText);
-
-        if (refInput && refStatus && saveRefBtn) {
-            refInput.value = '';
-            refStatus.innerText = '';
-            saveRefBtn.disabled = false;
-            saveRefBtn.innerText = 'Save Ref';
-
-            saveRefBtn.onclick = async () => {
-                const refCode = refInput.value.trim();
-                if (!refCode) {
-                    refStatus.style.color = '#B91C1C';
-                    refStatus.innerText = 'Please enter a reference number first.';
-                    return;
-                }
-                saveRefBtn.disabled = true;
-                saveRefBtn.innerText = 'Saving...';
-                try {
-                    await DbService.savePaymentReference(ticketId, refCode);
-
-                    const refLine = `Payment Ref: ${refCode}`;
-                    if (/^Payment Ref:.*$/m.test(summaryText)) {
-                        summaryText = summaryText.replace(/^Payment Ref:.*$/m, refLine);
-                    } else {
-                        summaryText += `\n${refLine}`;
-                    }
-
-                    renderReceiptCard(summaryText);
-                    syncShareActions(summaryText);
-
-                    refStatus.style.color = '#047857';
-                    refStatus.innerText = `✓ Reference ${refCode} added to ticket ${ticketId}.`;
-                } catch (err) {
-                    refStatus.style.color = '#B91C1C';
-                    refStatus.innerText = `Could not save reference: ${err.message}`;
-                } finally {
-                    saveRefBtn.disabled = false;
-                    saveRefBtn.innerText = 'Save Ref';
-                }
-            };
-        }
-
+        resultsList.style.display = 'block';
     } catch (err) {
-        console.error("Checkout error:", err);
-        showToast("Unable to submit booking: " + err.message);
-    } finally {
-        btn.disabled = false;
-        btn.innerText = "Generate Order Ticket";
+        resultsList.style.display = 'none';
     }
 }
-function downloadQuoteImage(ticketId, summaryText) {
-    const canvas = document.createElement('canvas');
-    const width = 820;
-    const padding = 48;
-    const maxTextWidth = width - padding * 2;
-    const ctx = canvas.getContext('2d');
 
-    // Wrap lines cleanly so long addresses or multi-item lists never clip
-    ctx.font = '500 22px "Segoe UI", Inter, sans-serif';
-    const rawLines = summaryText.replace(/\*/g, '').split('\n');
-    const wrappedLines = [];
+function setPinnedLocation(lat, lng, labelText, zoomLevel) {
+    state.pinnedCoords = { lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) };
+    state.pinnedLabel = labelText;
 
-    for (const line of rawLines) {
-        if (!line.trim()) {
-            wrappedLines.push('');
-            continue;
+    if (mapMarker) mapMarker.setLatLng([lat, lng]);
+    if (mapInstance) {
+        if (zoomLevel) {
+            mapInstance.setView([lat, lng], zoomLevel);
+        } else {
+            mapInstance.panTo([lat, lng]);
         }
-        const words = line.split(' ');
-        let current = '';
-        for (const word of words) {
-            const test = current ? `${current} ${word}` : word;
-            if (ctx.measureText(test).width > maxTextWidth) {
-                if (current) wrappedLines.push(current);
-                current = word;
-            } else {
-                current = test;
-            }
-        }
-        if (current) wrappedLines.push(current);
     }
 
-    const headerHeight = 165;
-    const footerHeight = 105;
-    const lineHeight = 32;
-    const height = headerHeight + wrappedLines.length * lineHeight + footerHeight + 110;
+    const labelEl = document.getElementById('map-pinned-label');
+    if (labelEl) {
+        labelEl.textContent = `Pinned: ${state.pinnedCoords.lat}, ${state.pinnedCoords.lng} (${labelText})`;
+    }
 
+    matchNearestBarangay(lat, lng);
+}
+
+function matchBarangayFromText(text) {
+    if (!text) return;
+    const lower = text.toLowerCase();
+    const match = getAllBarangays().find(b => !b.customQuote && lower.includes(b.name.toLowerCase()));
+    if (match) {
+        document.querySelectorAll('.brgy-select').forEach(sel => {
+            sel.value = match.name;
+        });
+        recalculateAll();
+    }
+}
+
+function matchNearestBarangay(lat, lng) {
+    const withCoords = getAllBarangays().filter(b => typeof b.lat === 'number' && typeof b.lng === 'number');
+    if (!withCoords.length) return;
+
+    let best = null;
+    let bestDist = Infinity;
+    withCoords.forEach(b => {
+        const d = Math.hypot(b.lat - lat, b.lng - lng);
+        if (d < bestDist) {
+            bestDist = d;
+            best = b;
+        }
+    });
+
+    if (best && bestDist < 0.06) {
+        document.querySelectorAll('.brgy-select').forEach(sel => {
+            if (!sel.value) sel.value = best.name;
+        });
+        recalculateAll();
+    }
+}
+
+// =========================================
+// CHECKOUT PREPARATION & SUBMISSION
+// =========================================
+window.prepareCheckout = function (serviceType) {
+    if (serviceType === 'supply') {
+        const sup = getSupplySummary();
+        const date = document.getElementById('supply-date')?.value || '';
+        if (sup.totalLoads <= 0) {
+            showToast('Please select at least 1 load of material first.', 'error');
+            return;
+        }
+        if (!sup.brgyName) {
+            showToast('Please select your Delivery Barangay.', 'error');
+            document.getElementById('supply-brgy')?.focus();
+            return;
+        }
+        if (!date) {
+            showToast('Please choose your Preferred Delivery Date.', 'error');
+            document.getElementById('supply-date')?.focus();
+            return;
+        }
+
+        const totalDisplay = sup.feeInfo.isCustom
+            ? `${formatPeso(sup.grandTotal)} + Custom Delivery`
+            : formatPeso(sup.grandTotal);
+
+        state.pendingCheckout = {
+            serviceType: 'Supply',
+            barangay: sup.brgyName,
+            preferredDate: date,
+            totalLoads: sup.totalLoads,
+            materialSummary: sup.lineItems.map(i => i.label).join(', '),
+            items: [
+                ...sup.lineItems,
+                {
+                    label: sup.feeInfo.isCustom
+                        ? `Delivery Fee (${sup.brgyName})`
+                        : `Delivery Fee (${formatPeso(sup.feeInfo.amount)} × ${sup.totalLoads} loads)`,
+                    amount: sup.feeInfo.isCustom ? 'Custom quote' : sup.delTotal
+                }
+            ],
+            baseAmount: sup.matCost,
+            deliveryFee: sup.delTotal,
+            isCustomDelivery: sup.feeInfo.isCustom,
+            totalEstimate: totalDisplay,
+            numericTotal: sup.grandTotal
+        };
+    } else if (serviceType === 'hauling') {
+        const haul = getHaulingSummary();
+        const date = document.getElementById('hauling-date')?.value || '';
+        if (!haul.brgyName) {
+            showToast('Please select your Pickup Barangay.', 'error');
+            document.getElementById('hauling-brgy')?.focus();
+            return;
+        }
+        if (!date) {
+            showToast('Please choose your Preferred Pickup Date.', 'error');
+            document.getElementById('hauling-date')?.focus();
+            return;
+        }
+
+        const items = [
+            {
+                label: `${haul.wasteType} Hauling (${haul.loads} ${haul.loads === 1 ? 'load' : 'loads'})`,
+                amount: haul.haulingFee
+            }
+        ];
+        if (haul.includeBackhoe) {
+            items.push({
+                label: 'Komatsu PC30 Backhoe Loading Add-on',
+                amount: haul.backhoeFee
+            });
+        }
+        items.push({
+            label: haul.feeInfo.isCustom
+                ? `Location Surcharge (${haul.brgyName})`
+                : `Location Surcharge (${formatPeso(haul.feeInfo.amount)} × ${haul.loads})`,
+            amount: haul.feeInfo.isCustom ? 'Custom quote' : haul.locTotal
+        });
+
+        const totalDisplay = haul.feeInfo.isCustom
+            ? `${formatPeso(haul.grandTotal)} + Custom Surcharge`
+            : formatPeso(haul.grandTotal);
+
+        state.pendingCheckout = {
+            serviceType: 'Hauling',
+            barangay: haul.brgyName,
+            preferredDate: date,
+            totalLoads: haul.loads,
+            wasteType: haul.wasteType,
+            includeBackhoe: haul.includeBackhoe,
+            items,
+            baseAmount: haul.haulingFee + haul.backhoeFee,
+            deliveryFee: haul.locTotal,
+            isCustomDelivery: haul.feeInfo.isCustom,
+            totalEstimate: totalDisplay,
+            numericTotal: haul.grandTotal
+        };
+    } else if (serviceType === 'rental') {
+        const rent = getRentalSummary();
+        const date = document.getElementById('rental-date')?.value || '';
+        if (!rent.brgyName) {
+            showToast('Please select your Mobilization Barangay.', 'error');
+            document.getElementById('rental-brgy')?.focus();
+            return;
+        }
+        if (!date) {
+            showToast('Please choose your Equipment Start Date.', 'error');
+            document.getElementById('rental-date')?.focus();
+            return;
+        }
+
+        const items = [
+            {
+                label: `Komatsu PC30 (${rent.jobType} • ${rent.days} ${rent.days === 1 ? 'day' : 'days'})`,
+                amount: rent.baseCost
+            },
+            {
+                label: rent.feeInfo.isCustom
+                    ? `Equipment Mobilization (${rent.brgyName})`
+                    : `Equipment Mobilization (${rent.brgyName})`,
+                amount: rent.feeInfo.isCustom ? 'Custom quote' : rent.mobCost
+            }
+        ];
+        if (rent.addHauling) {
+            items.push({
+                label: `Dump Truck Hauling (${rent.haulLoads} ${rent.haulLoads === 1 ? 'load' : 'loads'})`,
+                amount: rent.haulCost
+            });
+        }
+
+        const totalDisplay = rent.feeInfo.isCustom
+            ? `${formatPeso(rent.grandTotal)} + Custom Mobilization`
+            : formatPeso(rent.grandTotal);
+
+        state.pendingCheckout = {
+            serviceType: 'Rental',
+            barangay: rent.brgyName,
+            preferredDate: date,
+            totalLoads: rent.days,
+            jobType: rent.jobType,
+            addHauling: rent.addHauling,
+            haulLoads: rent.haulLoads,
+            items,
+            baseAmount: rent.baseCost + rent.haulCost,
+            deliveryFee: rent.mobCost,
+            isCustomDelivery: rent.feeInfo.isCustom,
+            totalEstimate: totalDisplay,
+            numericTotal: rent.grandTotal
+        };
+    }
+
+    const brgyPreview = document.getElementById('checkout-schedule-brgy');
+    const datePreview = document.getElementById('checkout-schedule-date');
+    if (brgyPreview) brgyPreview.textContent = state.pendingCheckout.barangay;
+    if (datePreview) datePreview.textContent = formatReadableDate(state.pendingCheckout.preferredDate);
+
+    const modal = document.getElementById('checkout-modal');
+    if (modal) modal.style.display = 'flex';
+};
+
+function initCheckoutForm() {
+    const form = document.getElementById('checkout-form');
+    if (!form) return;
+
+    form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (!state.pendingCheckout) return;
+
+        const name = document.getElementById('cust-name')?.value.trim() || '';
+        const phone = document.getElementById('cust-phone')?.value.trim() || '';
+        const address = document.getElementById('cust-address')?.value.trim() || '';
+        const notes = document.getElementById('cust-notes')?.value.trim() || '';
+        const paymentMethod = document.querySelector('input[name="payment-method"]:checked')?.value || 'GCash';
+
+        const cleanPhone = phone.replace(/[\s\-()]/g, '');
+        if (!/^(\+639|09)\d{9}$/.test(cleanPhone)) {
+            showToast('Enter a valid PH mobile number (e.g. 0917 123 4567).', 'error');
+            document.getElementById('cust-phone')?.focus();
+            return;
+        }
+
+        const submitBtn = form.querySelector('button[type="submit"]');
+        if (submitBtn) {
+            submitBtn.disabled = true;
+            submitBtn.textContent = 'Generating Ticket...';
+        }
+
+        try {
+            const ticketId = 'GBC-' + Math.floor(100000 + Math.random() * 900000);
+            let photoUrls = [];
+
+            if (state.pendingCheckout.serviceType === 'Hauling' && state.selectedPhotos.length > 0) {
+                for (let i = 0; i < state.selectedPhotos.length; i++) {
+                    const file = state.selectedPhotos[i];
+                    const photoRef = ref(storage, `hauling_photos/${ticketId}_${i + 1}_${file.name}`);
+                    const snap = await uploadBytes(photoRef, file);
+                    const url = await getDownloadURL(snap.ref);
+                    photoUrls.push(url);
+                }
+            }
+
+            const orderPayload = {
+                ...state.pendingCheckout,
+                ticketId,
+                customerName: name,
+                customerPhone: phone,
+                address,
+                notes,
+                paymentMethod,
+                paymentRef: '',
+                pinnedCoords: state.pinnedCoords || null,
+                photoUrls,
+                status: 'pending',
+                createdAt: serverTimestamp()
+            };
+
+            const docRef = await addDoc(collection(db, 'orders'), orderPayload);
+
+            state.lastTicket = {
+                docId: docRef.id,
+                ...orderPayload
+            };
+
+            window.closeModal('checkout-modal');
+            renderReceiptModal(state.lastTicket);
+        } catch (err) {
+            console.error('Order creation failed:', err);
+            showToast('Could not submit booking. Please check your connection and try again.', 'error');
+        } finally {
+            if (submitBtn) {
+                submitBtn.disabled = false;
+                submitBtn.textContent = 'Generate Order Ticket';
+            }
+        }
+    });
+}
+
+// =========================================
+// RECEIPT MODAL, GCASH VS COD & QUOTE PNG
+// =========================================
+function renderReceiptModal(ticket) {
+    const ticketEl = document.getElementById('receipt-ticket');
+    const summaryEl = document.getElementById('receipt-summary');
+    const qrBox = document.getElementById('qr-payment-box');
+    const refInput = document.getElementById('payment-ref-input');
+    const refStatus = document.getElementById('payment-ref-status');
+
+    if (ticketEl) ticketEl.textContent = ticket.ticketId;
+    if (refInput) refInput.value = '';
+    if (refStatus) refStatus.textContent = '';
+
+    const paymentLabel = ticket.paymentMethod === 'COD'
+        ? 'Cash on Delivery (COD)'
+        : 'GCash / Bank Transfer';
+
+    if (qrBox) {
+        qrBox.style.display = ticket.paymentMethod === 'COD' ? 'none' : 'block';
+    }
+
+    if (summaryEl) {
+        const itemsHtml = (ticket.items || []).map(item => `
+            <div class="ticket-item-row">
+                <span>${item.label}</span>
+                <strong>${typeof item.amount === 'number' ? formatPeso(item.amount) : item.amount}</strong>
+            </div>
+        `).join('');
+
+        summaryEl.innerHTML = `
+            <div class="ticket-grid">
+                <div>
+                    <small>Customer</small>
+                    <strong>${ticket.customerName}</strong>
+                </div>
+                <div>
+                    <small>Mobile</small>
+                    <strong>${ticket.customerPhone}</strong>
+                </div>
+                <div>
+                    <small>Service</small>
+                    <strong>${ticket.serviceType}</strong>
+                </div>
+                <div>
+                    <small>Preferred Date</small>
+                    <strong>${formatReadableDate(ticket.preferredDate)}</strong>
+                </div>
+                <div>
+                    <small>Barangay</small>
+                    <strong>${ticket.barangay}</strong>
+                </div>
+                <div>
+                    <small>Payment Method</small>
+                    <strong>${paymentLabel}</strong>
+                </div>
+                <div class="ticket-span-2">
+                    <small>Site Address</small>
+                    <strong>${ticket.address}</strong>
+                </div>
+            </div>
+            <div class="ticket-items">${itemsHtml}</div>
+            <div class="ticket-total-row">
+                <span>Total Estimate</span>
+                <span>${ticket.totalEstimate}</span>
+            </div>
+        `;
+    }
+
+    const modal = document.getElementById('receipt-modal');
+    if (modal) modal.style.display = 'flex';
+}
+
+function initReceiptActions() {
+    const saveRefBtn = document.getElementById('btn-save-ref');
+    if (saveRefBtn) {
+        saveRefBtn.addEventListener('click', async () => {
+            const refVal = document.getElementById('payment-ref-input')?.value.trim() || '';
+            const statusEl = document.getElementById('payment-ref-status');
+            if (!refVal) {
+                showToast('Please enter your GCash or bank reference number first.', 'error');
+                return;
+            }
+            if (!state.lastTicket?.docId) return;
+
+            saveRefBtn.disabled = true;
+            try {
+                await updateDoc(doc(db, 'orders', state.lastTicket.docId), {
+                    paymentRef: refVal
+                });
+                state.lastTicket.paymentRef = refVal;
+                if (statusEl) {
+                    statusEl.style.color = '#047857';
+                    statusEl.textContent = `Saved Ref #: ${refVal}`;
+                }
+                showToast('Payment reference attached to your ticket!', 'success');
+            } catch (err) {
+                showToast('Could not save reference right now.', 'error');
+            } finally {
+                saveRefBtn.disabled = false;
+            }
+        });
+    }
+
+    const downloadBtn = document.getElementById('btn-download-quote');
+    if (downloadBtn) {
+        downloadBtn.addEventListener('click', () => {
+            if (state.lastTicket) downloadQuotePng(state.lastTicket);
+        });
+    }
+
+    const waBtn = document.getElementById('btn-whatsapp');
+    if (waBtn) {
+        waBtn.addEventListener('click', () => {
+            if (!state.lastTicket) return;
+            const msg = buildShareMessage(state.lastTicket);
+            window.open(`https://wa.me/639174347647?text=${encodeURIComponent(msg)}`, '_blank', 'noopener');
+        });
+    }
+
+    const msgBtn = document.getElementById('btn-messenger');
+    if (msgBtn) {
+        msgBtn.addEventListener('click', async () => {
+            if (!state.lastTicket) return;
+            const msg = buildShareMessage(state.lastTicket);
+            try {
+                await navigator.clipboard.writeText(msg);
+                showToast('Ticket copied! Paste it in Messenger to confirm.', 'success');
+            } catch (_) {
+                showToast('Opening Messenger...', 'default');
+            }
+            window.open('https://m.me/gbcsandandgravelsupply', '_blank', 'noopener');
+        });
+    }
+}
+
+function buildShareMessage(t) {
+    const lines = [
+        `GBC DAVAO DISPATCH TICKET: ${t.ticketId}`,
+        `Service: ${t.serviceType}`,
+        `Name: ${t.customerName} (${t.customerPhone})`,
+        `Date: ${formatReadableDate(t.preferredDate)}`,
+        `Location: ${t.barangay} - ${t.address}`,
+        ...(t.pinnedCoords ? [`Map Pin: https://maps.google.com/?q=${t.pinnedCoords.lat},${t.pinnedCoords.lng}`] : []),
+        '---',
+        ...(t.items || []).map(i => `• ${i.label}: ${typeof i.amount === 'number' ? formatPeso(i.amount) : i.amount}`),
+        `Total Estimate: ${t.totalEstimate}`,
+        `Payment: ${t.paymentMethod === 'COD' ? 'Cash on Delivery (COD)' : 'GCash / Bank Transfer'}${t.paymentRef ? ` (Ref: ${t.paymentRef})` : ''}`,
+        ...(t.notes ? [`Notes: ${t.notes}`] : [])
+    ];
+    return lines.join('\n');
+}
+
+function downloadQuotePng(t) {
+    const canvas = document.createElement('canvas');
+    const width = 760;
+    const itemCount = (t.items || []).length;
+    const height = 560 + itemCount * 36;
     canvas.width = width;
     canvas.height = height;
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
 
     // Background
     ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(0, 0, width, height);
 
-    // Top Brand Banner
-    ctx.fillStyle = '#1E3577';
-    ctx.fillRect(0, 0, width, headerHeight);
+    // Top Obsidian Header
+    ctx.fillStyle = '#0E1116';
+    ctx.fillRect(0, 0, width, 128);
+
+    ctx.fillStyle = '#F59E0B';
+    ctx.font = 'bold 14px Inter, sans-serif';
+    ctx.fillText('OFFICIAL DISPATCH ESTIMATE & TICKET', 40, 42);
 
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = '800 34px "Segoe UI", sans-serif';
-    ctx.fillText('GBC SAND AND GRAVEL SUPPLY', padding, 62);
+    ctx.font = '800 30px Plus Jakarta Sans, Inter, sans-serif';
+    ctx.fillText('GBC DAVAO SUPPLY & HAULING', 40, 80);
 
-    ctx.fillStyle = '#FFFFFF';
-    ctx.font = '600 18px "Segoe UI", sans-serif';
-    ctx.fillText('Digital Dispatch & Order Ticket • Hauling • Mini Backhoe', padding, 96);
+    ctx.fillStyle = '#CBD5E1';
+    ctx.font = '500 14px Inter, sans-serif';
+    ctx.fillText('Purok 8, Waan, Davao City  •  0917 434 7647 / 0993 967 6948', 40, 106);
 
-    ctx.fillStyle = '#C7D2FE';
-    ctx.font = '500 16px "Segoe UI", sans-serif';
-    ctx.fillText('Purok 8, Waan, Davao City  |  0917 434 7647 / 0993 967 6948', padding, 130);
-
-    // Official Estimate Pill
-    ctx.fillStyle = '#EEF2FA';
-    ctx.fillRect(padding, headerHeight + 22, width - padding * 2, 46);
-    ctx.fillStyle = '#1E3577';
-    ctx.font = '800 18px "Segoe UI", sans-serif';
-    ctx.fillText(`OFFICIAL SERVICE ESTIMATE   •   ${ticketId}`, padding + 18, headerHeight + 52);
-
-    // Body Lines
-    let y = headerHeight + 105;
-    for (const line of wrappedLines) {
-        if (!line) {
-            y += 14;
-            continue;
-        }
-        const isBoldLine = line.startsWith('Total Est:') || line.startsWith('ORDER DETAILS:') || line.startsWith('GBC ORDER TICKET:');
-        ctx.fillStyle = line.startsWith('Total Est:') ? '#1E3577' : '#0F172A';
-        ctx.font = isBoldLine ? '800 22px "Segoe UI", sans-serif' : '500 21px "Segoe UI", sans-serif';
-        ctx.fillText(line, padding, y);
-        y += lineHeight;
-    }
-
-    // Footer Note
-    const footerY = height - footerHeight;
-    ctx.strokeStyle = '#E2E8F0';
+    // Ticket Pill
+    ctx.fillStyle = '#FFFBEB';
+    ctx.fillRect(40, 150, width - 80, 52);
+    ctx.strokeStyle = '#FDE68A';
     ctx.lineWidth = 2;
+    ctx.strokeRect(40, 150, width - 80, 52);
+
+    ctx.fillStyle = '#0E1116';
+    ctx.font = 'bold 18px Inter, sans-serif';
+    ctx.fillText(`Ticket ID: ${t.ticketId}`, 58, 182);
+
+    ctx.fillStyle = '#047857';
+    ctx.textAlign = 'right';
+    ctx.fillText(`${t.serviceType.toUpperCase()} • ${formatReadableDate(t.preferredDate)}`, width - 58, 182);
+    ctx.textAlign = 'left';
+
+    // Customer Info
+    let y = 242;
+    const metaRows = [
+        ['Customer:', `${t.customerName} (${t.customerPhone})`],
+        ['Barangay:', t.barangay],
+        ['Site Address:', t.address],
+        ['Payment:', `${t.paymentMethod === 'COD' ? 'Cash on Delivery (COD)' : 'GCash / Bank Transfer'}${t.paymentRef ? ' • Ref: ' + t.paymentRef : ''}`]
+    ];
+
+    metaRows.forEach(([label, val]) => {
+        ctx.fillStyle = '#64748B';
+        ctx.font = '600 14px Inter, sans-serif';
+        ctx.fillText(label, 40, y);
+
+        ctx.fillStyle = '#0E1116';
+        ctx.font = '700 15px Inter, sans-serif';
+        ctx.fillText(String(val).slice(0, 58), 165, y);
+        y += 32;
+    });
+
+    // Divider
+    y += 10;
+    ctx.strokeStyle = '#CBD5E1';
     ctx.beginPath();
-    ctx.moveTo(padding, footerY);
-    ctx.lineTo(width - padding, footerY);
+    ctx.moveTo(40, y);
+    ctx.lineTo(width - 40, y);
     ctx.stroke();
+    y += 34;
 
-    ctx.fillStyle = '#475569';
-    ctx.font = '500 16px "Segoe UI", sans-serif';
-    ctx.fillText('Generated via GBC Sand and Gravel Supply Online Dispatch • Rates subject to site verification.', padding, footerY + 36);
-    ctx.fillText(`Issued: ${new Date().toLocaleDateString('en-PH', { year: 'numeric', month: 'short', day: 'numeric' })}`, padding, footerY + 64);
+    // Line Items
+    (t.items || []).forEach(item => {
+        ctx.fillStyle = '#334155';
+        ctx.font = '500 15px Inter, sans-serif';
+        ctx.fillText(item.label, 40, y);
 
-    // Trigger Download
+        ctx.fillStyle = '#0E1116';
+        ctx.font = '700 15px Inter, sans-serif';
+        ctx.textAlign = 'right';
+        ctx.fillText(typeof item.amount === 'number' ? formatPeso(item.amount) : String(item.amount), width - 40, y);
+        ctx.textAlign = 'left';
+        y += 34;
+    });
+
+    // Total Bar
+    y += 10;
+    ctx.fillStyle = '#ECFDF5';
+    ctx.fillRect(40, y, width - 80, 62);
+    ctx.strokeStyle = '#A7F3D0';
+    ctx.strokeRect(40, y, width - 80, 62);
+
+    ctx.fillStyle = '#0E1116';
+    ctx.font = '800 18px Inter, sans-serif';
+    ctx.fillText('TOTAL ESTIMATE', 60, y + 38);
+
+    ctx.fillStyle = '#047857';
+    ctx.font = '800 22px Plus Jakarta Sans, Inter, sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText(t.totalEstimate, width - 60, y + 39);
+    ctx.textAlign = 'left';
+
     const link = document.createElement('a');
-    link.download = `${ticketId}-Estimate.png`;
+    link.download = `${t.ticketId}-GBC-Quote.png`;
     link.href = canvas.toDataURL('image/png');
     link.click();
+    showToast('Official Quote PNG downloaded!', 'success');
 }
-document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') {
-        document.querySelectorAll('.modal').forEach(m => {
-            m.style.display = 'none';
-        });
-    }
-});

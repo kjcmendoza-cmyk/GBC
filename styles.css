@@ -471,7 +471,7 @@ h1, h2, h3, .brand-name {
 }
 
 /* =========================================
-   MATERIAL CARDS (NON-OVERLAPPING TOP STATUS STRIP + SWATCHES)
+   MATERIAL CARDS (OVERLAY PHOTO BADGES + SWATCHES)
    ========================================= */
 .material-grid {
     display: grid;
@@ -507,31 +507,80 @@ h1, h2, h3, .brand-name {
     box-shadow: 0 8px 22px -6px rgba(217, 119, 6, 0.22);
 }
 
-/* Dedicated top status strip above card media & header—never clips titles */
-.mat-selected-badge {
-    position: static;
-    align-self: flex-end;
+.mat-card.is-out {
+    opacity: 0.7;
+    cursor: not-allowed;
+    background: var(--surface-subtle);
+}
+
+.mat-card.is-out:hover {
+    border-color: var(--border);
+    box-shadow: none;
+    transform: none;
+}
+
+.mat-card.is-out .mat-photo-wrap img {
+    filter: grayscale(0.45);
+    transform: none;
+}
+
+.mat-card.is-out .mat-card-stepper button {
+    opacity: 0.45;
+    cursor: not-allowed;
+    pointer-events: none;
+}
+
+.stock-badge {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    z-index: 2;
     display: inline-flex;
     align-items: center;
-    gap: 0.28rem;
-    margin: 0.55rem 0.65rem;
-    background: var(--green-soft);
-    color: var(--green-hover);
-    border: 1px solid var(--green-border);
-    font-size: 0.68rem;
+    font-size: 0.66rem;
     font-weight: 800;
     letter-spacing: 0.04em;
-    padding: 0.2rem 0.62rem;
+    padding: 0.2rem 0.56rem;
     border-radius: 999px;
     text-transform: uppercase;
+    box-shadow: 0 2px 6px rgba(14, 17, 22, 0.14);
+}
+
+.stock-badge.is-in {
+    background: rgba(236, 253, 245, 0.96);
+    color: var(--green-hover);
+    border: 1px solid var(--green-border);
+}
+
+.stock-badge.is-none {
+    background: rgba(254, 242, 242, 0.96);
+    color: #B91C1C;
+    border: 1px solid #FECACA;
+}
+
+.mat-selected-badge {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    z-index: 2;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.26rem;
+    margin: 0;
+    background: var(--obsidian-950);
+    color: var(--amber-bright);
+    border: 1px solid rgba(245, 158, 11, 0.55);
+    font-size: 0.66rem;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    padding: 0.2rem 0.56rem;
+    border-radius: 999px;
+    text-transform: uppercase;
+    box-shadow: 0 2px 8px rgba(14, 17, 22, 0.28);
 }
 
 .mat-selected-badge svg {
-    color: var(--amber-main);
-}
-
-.mat-selected-badge + .mat-photo-wrap {
-    border-top: 1px solid var(--amber-border);
+    color: var(--amber-bright);
 }
 
 .mat-swatch {
@@ -953,6 +1002,52 @@ input:focus, select:focus, textarea:focus {
     font-variant-numeric: tabular-nums;
 }
 
+.calc-kicker {
+    display: block;
+    font-size: 0.72rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-muted);
+}
+
+.calc-volume {
+    display: block;
+    font-family: 'Plus Jakarta Sans', 'Inter', sans-serif;
+    font-size: 1.32rem;
+    font-weight: 800;
+    color: var(--amber-dark);
+    line-height: 1.2;
+    margin: 0.14rem 0 0.5rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.calc-load-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.34rem 0.6rem;
+    background: var(--bg-page);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    margin-bottom: 0.32rem;
+    font-size: 0.82rem;
+    color: var(--text-dark);
+}
+
+.calc-load-row strong {
+    color: var(--green-hover);
+    font-weight: 800;
+}
+
+.calc-ref {
+    display: block;
+    margin-top: 0.42rem;
+    font-size: 0.76rem;
+    color: var(--text-muted);
+}
+
 .calc-disclaimer {
     display: block;
     margin-top: 0.7rem;
@@ -966,9 +1061,9 @@ input:focus, select:focus, textarea:focus {
 .calc-footer {
     display: flex;
     justify-content: space-between;
-    align-items: center;
+    align-items: flex-end;
     flex-wrap: wrap;
-    gap: 0.6rem;
+    gap: 0.65rem;
     font-size: 0.86rem;
     padding-top: 0.5rem;
 }
@@ -1000,9 +1095,29 @@ input:focus, select:focus, textarea:focus {
     cursor: pointer;
 }
 
+.calc-qty-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem;
+    margin-bottom: 0.55rem;
+    padding-bottom: 0.5rem;
+    border-bottom: 1px dashed var(--border);
+}
+
+.calc-qty-row .calc-field-label {
+    margin-bottom: 0;
+}
+
+.calc-qty-row .calc-qty-input {
+    width: 84px;
+    text-align: center;
+    font-weight: 700;
+}
+
 .calc-section-grid {
     display: grid;
-    grid-template-columns: 74px repeat(3, 1fr);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 0.45rem;
 }
 
@@ -1149,13 +1264,40 @@ input:focus, select:focus, textarea:focus {
     display: block;
 }
 
+.featured-tag-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-bottom: 0.35rem;
+}
+
 .unit-tag {
     font-size: 0.68rem;
     font-weight: 800;
     letter-spacing: 0.08em;
     color: var(--amber-bright);
-    display: block;
-    margin-bottom: 0.24rem;
+    display: inline-block;
+}
+
+.featured-rate-pill {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 0.22rem;
+    background: rgba(245, 158, 11, 0.16);
+    border: 1px solid rgba(245, 158, 11, 0.42);
+    color: #FDE68A;
+    padding: 0.18rem 0.62rem;
+    border-radius: 999px;
+    font-size: 0.74rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+.featured-rate-pill strong {
+    color: #FFFFFF;
+    font-weight: 800;
+    font-size: 0.84rem;
 }
 
 .featured-card h3 {
@@ -1466,6 +1608,15 @@ input:focus, select:focus, textarea:focus {
     background: #E2E8F0;
 }
 
+.btn-danger {
+    background: #DC2626;
+    color: #FFFFFF;
+}
+
+.btn-danger:hover {
+    background: #B91C1C;
+}
+
 .btn-whatsapp { background: var(--whatsapp); color: #FFFFFF; }
 .btn-whatsapp:hover { background: var(--whatsapp-hover); }
 
@@ -1478,7 +1629,7 @@ input:focus, select:focus, textarea:focus {
 }
 
 /* =========================================
-   MODALS & RECEIPT / QR PAYMENT
+   MODALS, CHECKOUT PREVIEW & RECEIPT / QR PAYMENT
    ========================================= */
 .modal {
     display: none;
@@ -1529,6 +1680,90 @@ input:focus, select:focus, textarea:focus {
 .close:hover {
     background: var(--surface-subtle);
     color: var(--text-dark);
+}
+
+.checkout-schedule-preview {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.65rem;
+    background: var(--bg-page);
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    padding: 0.72rem 0.88rem;
+    margin: -0.45rem 0 1.05rem;
+    font-variant-numeric: tabular-nums;
+}
+
+.checkout-schedule-preview small {
+    display: block;
+    font-size: 0.69rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-muted);
+    margin-bottom: 0.1rem;
+}
+
+.checkout-schedule-preview strong {
+    display: block;
+    font-size: 0.85rem;
+    font-weight: 700;
+    color: var(--text-dark);
+}
+
+.payment-method-group {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.6rem;
+}
+
+.payment-option-card {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.55rem;
+    padding: 0.72rem 0.78rem;
+    border: 1.5px solid var(--border);
+    border-radius: 11px;
+    background: #FFFFFF;
+    cursor: pointer;
+    margin-bottom: 0;
+    transition: border-color 0.16s ease, background 0.16s ease;
+}
+
+.payment-option-card:hover {
+    border-color: var(--border-strong);
+    background: var(--bg-page);
+}
+
+.payment-option-card:has(input:checked) {
+    border-color: var(--amber-main);
+    background: var(--amber-soft);
+}
+
+.payment-option-card input[type="radio"] {
+    width: 16px;
+    height: 16px;
+    margin-top: 0.16rem;
+    accent-color: var(--amber-main);
+    flex-shrink: 0;
+    cursor: pointer;
+}
+
+.payment-option-copy strong {
+    display: block;
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: var(--text-dark);
+    line-height: 1.25;
+}
+
+.payment-option-copy small {
+    display: block;
+    font-size: 0.72rem;
+    font-weight: 400;
+    color: var(--text-muted);
+    line-height: 1.3;
+    margin-top: 0.15rem;
 }
 
 .ticket-badge {
@@ -1805,6 +2040,9 @@ input:focus, select:focus, textarea:focus {
 }
 
 .btn-header-ghost {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
     background: rgba(255, 255, 255, 0.08);
     color: #FFFFFF;
     border: 1px solid rgba(255, 255, 255, 0.16);
@@ -2168,6 +2406,37 @@ input:focus, select:focus, textarea:focus {
     font-variant-numeric: tabular-nums;
 }
 
+.map-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.28rem;
+    font-size: 0.79rem;
+    font-weight: 700;
+    color: var(--amber-dark);
+    background: var(--amber-soft);
+    border: 1px solid var(--amber-border);
+    padding: 0.24rem 0.62rem;
+    border-radius: 7px;
+    text-decoration: none;
+    transition: background 0.15s ease;
+}
+
+.map-link:hover {
+    background: #FEF3C7;
+}
+
+.paid-ref {
+    display: inline-block;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--green-hover);
+    background: var(--green-soft);
+    border: 1px solid var(--green-border);
+    padding: 0.14rem 0.52rem;
+    border-radius: 6px;
+}
+
 .order-details-list {
     margin-left: 1.1rem;
     font-size: 0.85rem;
@@ -2299,6 +2568,11 @@ input:focus, select:focus, textarea:focus {
     border: 1px solid var(--border);
     border-radius: 10px;
     padding: 0.58rem 0.52rem;
+}
+
+.fleet-day-card.is-past {
+    opacity: 0.58;
+    background: var(--surface-subtle);
 }
 
 .fleet-day-card.is-today {
@@ -2639,7 +2913,7 @@ input:focus, select:focus, textarea:focus {
         padding-bottom: 5.2rem;
     }
 
-    /* Mobile Material Cards: Top status strip + full-width swatch banner + side-by-side info & stepper */
+    /* Mobile Material Cards: Overlay photo badges + side-by-side info & stepper */
     .material-grid {
         grid-template-columns: 1fr;
         gap: 0.75rem;
@@ -2777,5 +3051,6 @@ input:focus, select:focus, textarea:focus {
     .stepper { width: 100%; }
     .btn-step { width: 52px; }
     .form-grid-2 { grid-template-columns: 1fr; gap: 0; }
-    .calc-section-grid { grid-template-columns: 1fr 1fr; }
+    .payment-method-group { grid-template-columns: 1fr; }
+    .calc-section-grid { grid-template-columns: 1fr; }
 }
