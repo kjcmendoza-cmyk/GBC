@@ -1,4 +1,4 @@
-const CACHE_NAME = 'gbc-davao-v46';
+const CACHE_NAME = 'gbc-davao-v47';
 const ASSETS = [
   './',
   './index.html',

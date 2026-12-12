@@ -3072,6 +3072,25 @@ input:focus, select:focus, textarea:focus {
 /* =========================================
    HIDE HEADER CALL BUTTON ON MOBILE ONLY
    ========================================= */
+   /* Desktop translucent call pill matching header tags */
+.hero-header a[href^="tel:"],
+header a[href^="tel:"] {
+    background: rgba(255, 255, 255, 0.10);
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    box-shadow: none;
+}
+
+.hero-header a[href^="tel:"]:hover,
+header a[href^="tel:"]:hover {
+    background: rgba(255, 255, 255, 0.18);
+    border-color: rgba(255, 255, 255, 0.40);
+}
+
+.hero-header a[href^="tel:"] svg,
+header a[href^="tel:"] svg {
+    color: #34D399;
+    stroke: #34D399;
+}
 @media (max-width: 768px) {
     header div:has(> a[href^="tel:"]),
     .hero-header div:has(> a[href^="tel:"]),
