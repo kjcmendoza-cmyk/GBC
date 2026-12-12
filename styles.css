@@ -2590,3 +2590,105 @@ input:focus, select:focus, textarea:focus {
     .form-grid-2 { grid-template-columns: 1fr; gap: 0; }
     .calc-section-grid { grid-template-columns: 1fr 1fr; }
 }
+/* Subtle engineering dot-grid canvas */
+body {
+    background-color: #F1F5F9;
+    background-image: radial-gradient(#CBD5E1 0.85px, transparent 0.85px);
+    background-size: 20px 20px;
+}
+
+/* Industrial Header with Blueprint Grid & Live Indicator */
+.main-header {
+    position: relative;
+    overflow: hidden;
+    background:
+        radial-gradient(circle at 88% 18%, rgba(16, 185, 129, 0.28) 0%, transparent 48%),
+        linear-gradient(140deg, #120529 0%, #2E1065 55%, #1E1B4B 100%);
+    padding: 1.55rem 1rem 3.1rem;
+    border-bottom: 3px solid var(--green-main);
+}
+
+.header-grid-overlay {
+    position: absolute;
+    inset: 0;
+    background-image:
+        linear-gradient(rgba(255, 255, 255, 0.04) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255, 255, 255, 0.04) 1px, transparent 1px);
+    background-size: 28px 28px;
+    pointer-events: none;
+}
+
+.brand-emblem {
+    width: 52px;
+    height: 52px;
+    border-radius: 14px;
+    background: linear-gradient(145deg, rgba(52, 211, 153, 0.22), rgba(5, 150, 105, 0.08));
+    border: 1.5px solid rgba(52, 211, 153, 0.5);
+    color: var(--green-bright);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
+    flex-shrink: 0;
+}
+
+.brand-kicker {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.42rem;
+    font-size: 0.68rem;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    color: #A7F3D0;
+    margin-bottom: 0.22rem;
+}
+
+.live-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--green-bright);
+    box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.25);
+}
+
+/* Tactile Material Icon Container */
+.mat-swatch {
+    width: 44px;
+    height: 44px;
+    border-radius: 11px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 4px;
+}
+
+.mat-swatch svg {
+    width: 100%;
+    height: 100%;
+}
+
+/* High-Contrast Dark Price Breakdown Card */
+.price-summary {
+    background: linear-gradient(145deg, #1E1B4B 0%, #2E1065 100%);
+    color: #E2E8F0;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: 0 12px 26px -8px rgba(46, 16, 101, 0.35);
+}
+
+.price-summary .summary-row {
+    color: #CBD5E1;
+}
+
+.price-summary .muted-note {
+    color: #94A3B8;
+}
+
+.price-summary .summary-total {
+    border-top-color: rgba(255, 255, 255, 0.16);
+    color: #FFFFFF;
+}
+
+.price-summary .summary-total span:last-child {
+    color: var(--green-bright);
+    font-size: 1.5rem;
+}

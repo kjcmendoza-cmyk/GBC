@@ -767,6 +767,12 @@ function toMeters(val, unit) {
     return val;
 }
 
+const MATERIAL_ICONS = {
+    sand: `<svg viewBox="0 0 36 36" fill="none"><path d="M4 27L13 13l7 8 5-5 7 11H4z" fill="#F59E0B" fill-opacity="0.28" stroke="#D97706" stroke-width="2" stroke-linejoin="round"/><circle cx="14" cy="23" r="1.2" fill="#B45309"/><circle cx="19" cy="24" r="1.2" fill="#B45309"/><circle cx="24" cy="22" r="1.2" fill="#B45309"/></svg>`,
+    gravel: `<svg viewBox="0 0 36 36" fill="none"><polygon points="11,13 17,10 21,15 16,20 10,18" fill="#64748B" fill-opacity="0.28" stroke="#475569" stroke-width="1.8" stroke-linejoin="round"/><polygon points="21,16 27,14 29,20 24,24 19,21" fill="#64748B" fill-opacity="0.38" stroke="#334155" stroke-width="1.8" stroke-linejoin="round"/><polygon points="9,21 15,20 18,26 11,27 7,24" fill="#94A3B8" fill-opacity="0.4" stroke="#475569" stroke-width="1.8" stroke-linejoin="round"/></svg>`,
+    escombro: `<svg viewBox="0 0 36 36" fill="none"><path d="M5 26c3-6 7-11 13-11s10 5 13 11H5z" fill="#78716C" fill-opacity="0.28" stroke="#57534E" stroke-width="2" stroke-linejoin="round"/><path d="M9 22h18M12 18h12" stroke="#57534E" stroke-width="1.8" stroke-linecap="round" stroke-dasharray="2 3"/></svg>`
+};
+
 const MATERIAL_META_FALLBACK = {
     sand: { desc: 'Plastering, masonry & concrete mix', swatch: 'sand' },
     gravel: { desc: '3/4" crushed stone for slabs & footings', swatch: 'gravel' },
@@ -782,12 +788,13 @@ function renderMaterialCards() {
         const fallback = MATERIAL_META_FALLBACK[m.id] || { desc: 'Delivered per ~3.0 cu.m. dump truck load', swatch: 'sand' };
         const desc = m.desc || fallback.desc;
         const swatch = m.swatch || fallback.swatch;
+        const iconSvg = MATERIAL_ICONS[swatch] || MATERIAL_ICONS.sand;
 
         return `
             <div class="mat-card ${qty > 0 ? 'selected' : ''}" data-id="${m.id}" role="button" tabindex="0" aria-label="${m.name}, ₱${m.price.toLocaleString()} per load">
                 ${qty > 0 ? `<span class="mat-selected-badge">&#10003; Selected</span>` : ''}
                 <div class="mat-card-header">
-                    <span class="mat-swatch swatch-${swatch}" aria-hidden="true"></span>
+                    <span class="mat-swatch swatch-${swatch}" aria-hidden="true">${iconSvg}</span>
                     <div class="mat-card-top">
                         <h4>${m.name}</h4>
                         <span class="mat-desc">${desc}</span>
