@@ -829,7 +829,7 @@ function initEditQuoteForm() {
                 trucks: Math.max(1, Number(adminState.settings.fleet?.trucks || 4)),
                 backhoes: Math.max(1, Number(adminState.settings.fleet?.backhoes || 2))
             };
-            await DbService.updateOrderDetails(orderId, qty, totalStr, matBreakdown, newDate, fleetLimits);
+            await DbService.updateOrderDetails(orderId, qty, totalStr, matBreakdown, newDate);
             if (DEMO_MODE) {
                 adminState.orders = await DbService.getOrders();
                 adminState.availability = await DbService.getAvailability();

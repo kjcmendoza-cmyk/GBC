@@ -485,10 +485,14 @@ function planReservation(currentAvail, orderData, slotRequests, fleetLimits) {
                 peakUnits = Math.max(peakUnits, slice.am, slice.pm);
             }
 
+            const preservedEndDate = orderData.type === 'rental' && orderData.endDate
+                ? (orderData.endDate > plan.endDate ? orderData.endDate : plan.endDate)
+                : plan.endDate;
+
             orderFields = {
                 schedule: plan.schedule,
                 startDate: plan.startDate,
-                endDate: plan.endDate,
+                endDate: preservedEndDate,
                 shift: plan.shift,
                 requestedShift: req.shift || null,
                 tier: reqTier,

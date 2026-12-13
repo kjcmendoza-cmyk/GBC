@@ -115,8 +115,8 @@ function renderScheduleBreakdownCard(note) {
             shiftText = `${loads} ${loads === 1 ? 'load' : 'loads'} (Full Day)`;
         } else {
             const parts = [];
-            if (slice.am > 0) parts.push(`${slice.am} AM`);
-            if (slice.pm > 0) parts.push(`${slice.pm} PM`);
+            if (slice.am > 0) parts.push(`${slice.am} Morning`);
+            if (slice.pm > 0) parts.push(`${slice.pm} Afternoon`);
             shiftText = parts.join(' · ');
         }
 
@@ -1496,7 +1496,7 @@ function recalculateAll() {
     const haulBhFee = document.getElementById('hauling-backhoe-fee');
     const haulLocEl = document.getElementById('hauling-loc-fee');
     const haulTotEl = document.getElementById('hauling-total');
-
+    const haulBtn = document.getElementById('hauling-checkout-btn');
     if (haulFeeEl) haulFeeEl.textContent = formatPeso(haul.haulingFee);
     if (haulBhRow) haulBhRow.style.display = haul.includeBackhoe ? 'flex' : 'none';
     if (haulBhFee) haulBhFee.textContent = formatPeso(haul.backhoeFee);
@@ -1520,7 +1520,7 @@ function recalculateAll() {
             ? `${formatPeso(haul.grandTotal)} + Surcharge`
             : formatPeso(haul.grandTotal);
     }
-
+    if (haulBtn) haulBtn.classList.toggle('is-muted', !haul.brgyName);
     // 3. Rental Tab
     const rent = getRentalSummary();
     const rentBaseEl = document.getElementById('rental-base');
@@ -1528,7 +1528,7 @@ function recalculateAll() {
     const rentHaulRow = document.getElementById('rental-haul-row');
     const rentHaulFee = document.getElementById('rental-haul-fee');
     const rentTotEl = document.getElementById('rental-total');
-
+    const rentBtn = document.getElementById('rental-checkout-btn');
     if (rentBaseEl) rentBaseEl.textContent = formatPeso(rent.baseCost);
     if (rentMobEl) {
         if (!rent.feeInfo.isSelected) {
@@ -1552,7 +1552,7 @@ function recalculateAll() {
             ? `${formatPeso(rent.grandTotal)} + Mobilization`
             : formatPeso(rent.grandTotal);
     }
-
+    if (rentBtn) rentBtn.classList.toggle('is-muted', !rent.brgyName);
     renderShiftPickers();
     updateMobileBar();
 }
@@ -1592,6 +1592,9 @@ function updateMobileBar() {
 // =========================================
 // INTERACTIVE DAVAO MAP PICKER
 // =========================================
+let reverseGeocodeTimer = null;
+let reverseGeocodeSeq = 0;
+
 function initMap() {
     const mapEl = document.getElementById('davao-map');
     if (!mapEl || typeof L === 'undefined') return;
@@ -1607,12 +1610,12 @@ function initMap() {
     mapMarker = L.marker(davaoCenter, { draggable: true }).addTo(mapInstance);
 
     mapInstance.on('click', (e) => {
-        setPinnedLocation(e.latlng.lat, e.latlng.lng, 'Pinned on map');
+        setPinnedLocation(e.latlng.lat, e.latlng.lng, null, null, { reverseLookup: true });
     });
 
     mapMarker.on('dragend', () => {
         const pos = mapMarker.getLatLng();
-        setPinnedLocation(pos.lat, pos.lng, 'Adjusted pin location');
+        setPinnedLocation(pos.lat, pos.lng, null, null, { reverseLookup: true });
     });
 
     const gpsBtn = document.getElementById('btn-use-gps');
@@ -1626,7 +1629,7 @@ function initMap() {
             navigator.geolocation.getCurrentPosition(
                 (pos) => {
                     gpsBtn.disabled = false;
-                    setPinnedLocation(pos.coords.latitude, pos.coords.longitude, 'Current GPS location', 16);
+                    setPinnedLocation(pos.coords.latitude, pos.coords.longitude, 'Current GPS location', 16, { reverseLookup: true });
                     showToast('Site location pinned via GPS!', 'success');
                 },
                 () => {
@@ -1679,10 +1682,12 @@ async function searchDavaoLocation(queryText, resultsList, searchInput) {
             li.addEventListener('click', () => {
                 const lat = parseFloat(place.lat);
                 const lng = parseFloat(place.lon);
-                searchInput.value = place.display_name.split(',')[0];
+                searchInput.value = place.display_name.split(',')[0].trim();
                 resultsList.style.display = 'none';
                 setPinnedLocation(lat, lng, place.display_name, 16);
-                matchBarangayFromText(place.display_name);
+                if (!matchBarangayFromText(place.display_name)) {
+                    matchNearestBarangay(lat, lng, true);
+                }
             });
             resultsList.appendChild(li);
         });
@@ -1693,9 +1698,66 @@ async function searchDavaoLocation(queryText, resultsList, searchInput) {
     }
 }
 
-function setPinnedLocation(lat, lng, labelText, zoomLevel) {
-    state.pinnedCoords = { lat: Number(lat.toFixed(6)), lng: Number(lng.toFixed(6)) };
-    state.pinnedLabel = labelText;
+async function reverseGeocodeDavao(lat, lng) {
+    // 1. Primary: OpenStreetMap Nominatim
+    try {
+        const res = await fetch(
+            `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`,
+            { headers: { 'Accept-Language': 'en' } }
+        );
+        if (res.ok) {
+            const data = await res.json();
+            if (data && data.display_name) {
+                const addr = data.address || {};
+                const shortName =
+                    addr.road ||
+                    addr.suburb ||
+                    addr.neighbourhood ||
+                    addr.village ||
+                    data.display_name.split(',')[0];
+                return {
+                    shortName: shortName.trim(),
+                    fullAddress: data.display_name
+                };
+            }
+        }
+    } catch (_) {
+        // Fall through to Photon
+    }
+
+    // 2. Fallback: Komoot Photon (avoids rate-limit blanks when dragging pin repeatedly)
+    try {
+        const res = await fetch(`https://photon.komoot.io/reverse?lat=${lat}&lon=${lng}`);
+        if (res.ok) {
+            const data = await res.json();
+            const props = data?.features?.[0]?.properties;
+            if (props) {
+                const parts = [
+                    props.street || props.name,
+                    props.district || props.suburb || props.locality,
+                    props.city || 'Davao City'
+                ].filter(Boolean);
+                return {
+                    shortName: (props.street || props.name || parts[0] || 'Pinned Location').trim(),
+                    fullAddress: parts.join(', ')
+                };
+            }
+        }
+    } catch (_) {
+        // Both failed
+    }
+
+    return {
+        shortName: `${lat.toFixed(5)}, ${lng.toFixed(5)}`,
+        fullAddress: 'Pinned on map'
+    };
+}
+
+function setPinnedLocation(lat, lng, labelText, zoomLevel, options = {}) {
+    const fixedLat = Number(lat.toFixed(6));
+    const fixedLng = Number(lng.toFixed(6));
+    state.pinnedCoords = { lat: fixedLat, lng: fixedLng };
+    state.pinnedLabel = labelText || 'Pinned on map';
 
     if (mapMarker) mapMarker.setLatLng([lat, lng]);
     if (mapInstance) {
@@ -1707,15 +1769,39 @@ function setPinnedLocation(lat, lng, labelText, zoomLevel) {
     }
 
     const labelEl = document.getElementById('map-pinned-label');
+    const searchInput = document.getElementById('map-search-input');
+    const resultsList = document.getElementById('map-search-results');
+    if (resultsList) resultsList.style.display = 'none';
+
     if (labelEl) {
-        labelEl.textContent = `Pinned: ${state.pinnedCoords.lat}, ${state.pinnedCoords.lng} (${labelText})`;
+        const statusText = options.reverseLookup ? 'Locating street...' : state.pinnedLabel;
+        labelEl.textContent = `Pinned: ${fixedLat}, ${fixedLng} (${statusText})`;
     }
 
-    matchNearestBarangay(lat, lng);
+    // Update barangay immediately by coordinates on every move
+    matchNearestBarangay(lat, lng, true);
+
+    if (options.reverseLookup) {
+        const seq = ++reverseGeocodeSeq;
+        clearTimeout(reverseGeocodeTimer);
+        reverseGeocodeTimer = setTimeout(async () => {
+            const { shortName, fullAddress } = await reverseGeocodeDavao(fixedLat, fixedLng);
+            if (seq !== reverseGeocodeSeq) return; // Ignore stale responses
+
+            state.pinnedLabel = fullAddress;
+            if (searchInput) searchInput.value = shortName;
+            if (labelEl) {
+                labelEl.textContent = `Pinned: ${fixedLat}, ${fixedLng} (${fullAddress})`;
+            }
+            if (!matchBarangayFromText(fullAddress)) {
+                matchNearestBarangay(fixedLat, fixedLng, true);
+            }
+        }, 300);
+    }
 }
 
 function matchBarangayFromText(text) {
-    if (!text) return;
+    if (!text) return false;
     const lower = text.toLowerCase();
     const match = getAllBarangays().find(b => {
         if (b.customQuote) return false;
@@ -1727,10 +1813,12 @@ function matchBarangayFromText(text) {
             sel.value = match.name;
         });
         recalculateAll();
+        return true;
     }
+    return false;
 }
 
-function matchNearestBarangay(lat, lng) {
+function matchNearestBarangay(lat, lng, forceUpdate = false) {
     const withCoords = getAllBarangays().filter(b => typeof b.lat === 'number' && typeof b.lng === 'number');
     if (!withCoords.length) return;
 
@@ -1746,7 +1834,7 @@ function matchNearestBarangay(lat, lng) {
 
     if (best && bestDist < 0.08) {
         document.querySelectorAll('.brgy-select').forEach(sel => {
-            if (!sel.value) sel.value = best.name;
+            if (forceUpdate || !sel.value) sel.value = best.name;
         });
         recalculateAll();
     }
