@@ -73,6 +73,18 @@
     </header>
 
     <main class="app-container">
+        <!-- Active Ticket Recovery Banner -->
+        <div id="active-ticket-banner" style="display:none; align-items:center; justify-content:space-between; gap:0.75rem; flex-wrap:wrap; background:#ECFDF5; border:1px solid #A7F3D0; border-radius:12px; padding:0.75rem 1rem; margin-bottom:0.9rem;">
+            <div style="font-size:0.86rem; color:#065F46; line-height:1.35;">
+                <strong id="active-ticket-banner-title">Active Ticket</strong>
+                <span id="active-ticket-banner-sub" style="display:block; font-size:0.78rem; color:#047857;">Tap to view GCash QR, attach reference #, or share.</span>
+            </div>
+            <div style="display:flex; align-items:center; gap:0.45rem;">
+                <button type="button" id="btn-reopen-ticket" class="btn btn-primary" style="padding:0.45rem 0.85rem; min-height:36px; font-size:0.8rem;">View Ticket</button>
+                <button type="button" id="btn-dismiss-ticket" aria-label="Dismiss active ticket" style="background:transparent; border:none; color:#047857; font-size:1.15rem; font-weight:700; cursor:pointer; padding:0.2rem 0.45rem;">&times;</button>
+            </div>
+        </div>
+
         <!-- Service Navigation Tabs -->
         <div class="tab-nav" role="tablist">
             <button class="tab-btn active" data-target="tab-supply">

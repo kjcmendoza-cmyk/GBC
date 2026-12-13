@@ -233,6 +233,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     initPhotoUpload();
     initCheckoutForm();
     initReceiptActions();
+    initSavedTicketBanner();
     initMap();
     recalculateAll();
     await loadLiveAppData();
@@ -373,11 +374,13 @@ function populateBarangaySelects() {
 
 function initDates() {
     const today = getTodayISO();
+    const defaultDate = isShiftClosed(today, 'PM') ? addDaysISO(today, 1) : today;
     const dateIds = ['supply-date', 'hauling-date', 'rental-date'];
     dateIds.forEach(id => {
         const input = document.getElementById(id);
         if (!input) return;
         input.min = today;
+        if (!input.value) input.value = defaultDate;
         input.addEventListener('change', (e) => {
             const val = e.target.value;
             dateIds.forEach(otherId => {
@@ -781,7 +784,7 @@ function buildSlotRequestsForService(serviceType, dateStr, qtyOrDays, options = 
             slots.push({ date: addDaysISO(dateStr, i), resource: 'backhoe', count: 1 });
         }
         if (options.addHauling) {
-            const truckUnits = Math.min(Math.max(1, options.haulLoads || 1), maxTrucks);
+            const truckUnits = Math.max(1, options.haulLoads || 1);
             slots.push({ date: dateStr, resource: 'truck', count: truckUnits, tier: 1 });
         }
     }
@@ -1224,6 +1227,10 @@ function applyCalculatorLoads() {
     renderMaterials();
     recalculateAll();
 
+    const helperDetails = document.querySelector('.volume-helper');
+    if (helperDetails) helperDetails.removeAttribute('open');
+    document.getElementById('material-list')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+
     if (skippedOutOfStock.length) {
         showToast(`Applied available loads. ${skippedOutOfStock.join(', ')} is currently out of stock.`, 'error');
     } else {
@@ -1317,7 +1324,7 @@ function initPhotoUpload() {
     });
 }
 
-async function compressImageToBlob(file, maxWidth = 800, quality = 0.68) {
+async function compressImageToBlob(file, maxWidth = 600, quality = 0.52) {
     return new Promise((resolve) => {
         const reader = new FileReader();
         reader.onload = (ev) => {
@@ -2235,6 +2242,8 @@ function initCheckoutForm() {
                 docId,
                 ...orderPayload
             };
+            saveLastTicketToStorage(state.lastTicket);
+            renderSavedTicketBanner();
 
             window.closeModal('checkout-modal');
             renderReceiptModal(state.lastTicket);
@@ -2285,8 +2294,11 @@ function renderReceiptModal(ticket) {
     const d = ticket.details || {};
 
     if (ticketEl) ticketEl.textContent = ticket.ticketId;
-    if (refInput) refInput.value = '';
-    if (refStatus) refStatus.textContent = '';
+    if (refInput) refInput.value = ticket.paymentRef || '';
+    if (refStatus) {
+        refStatus.style.color = '#047857';
+        refStatus.textContent = ticket.paymentRef ? `Saved Ref #: ${ticket.paymentRef}` : '';
+    }
 
     const paymentLabel = d.paymentMethod === 'COD'
         ? 'Cash on Delivery (COD)'
@@ -2372,6 +2384,8 @@ function initReceiptActions() {
             try {
                 await DbService.savePaymentReference(state.lastTicket.ticketId, refVal);
                 state.lastTicket.paymentRef = refVal;
+                saveLastTicketToStorage(state.lastTicket);
+                renderSavedTicketBanner();
                 if (statusEl) {
                     statusEl.style.color = '#047857';
                     statusEl.textContent = `Saved Ref #: ${refVal}`;
@@ -2413,6 +2427,89 @@ function initReceiptActions() {
                 showToast('Opening Messenger...', 'default');
             }
             window.open('https://m.me/gbcsandandgravelsupply', '_blank', 'noopener');
+        });
+    }
+}
+
+const LAST_TICKET_STORAGE_KEY = 'gbc_last_active_ticket';
+
+function saveLastTicketToStorage(ticket) {
+    try {
+        if (!ticket || !ticket.ticketId) return;
+        const safeCopy = JSON.parse(JSON.stringify(ticket));
+        if (safeCopy.details && Array.isArray(safeCopy.details.photoUrls)) {
+            safeCopy.details.photoUrls = [];
+        }
+        localStorage.setItem(LAST_TICKET_STORAGE_KEY, JSON.stringify({
+            savedAt: Date.now(),
+            ticket: safeCopy
+        }));
+    } catch (_) {}
+}
+
+function loadLastTicketFromStorage() {
+    try {
+        const raw = localStorage.getItem(LAST_TICKET_STORAGE_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (!parsed?.ticket?.ticketId) return null;
+        if (Date.now() - Number(parsed.savedAt || 0) > 48 * 60 * 60 * 1000) {
+            localStorage.removeItem(LAST_TICKET_STORAGE_KEY);
+            return null;
+        }
+        return parsed.ticket;
+    } catch (_) {
+        return null;
+    }
+}
+
+function renderSavedTicketBanner() {
+    const banner = document.getElementById('active-ticket-banner');
+    if (!banner) return;
+    if (!state.lastTicket?.ticketId) {
+        banner.style.display = 'none';
+        return;
+    }
+    const titleEl = document.getElementById('active-ticket-banner-title');
+    const subEl = document.getElementById('active-ticket-banner-sub');
+    const isCod = state.lastTicket.details?.paymentMethod === 'COD';
+    const hasRef = Boolean(state.lastTicket.paymentRef);
+
+    if (titleEl) {
+        titleEl.textContent = `Active Ticket: ${state.lastTicket.ticketId} (${state.lastTicket.serviceType})`;
+    }
+    if (subEl) {
+        subEl.textContent = isCod
+            ? 'Cash on Delivery • Tap to view or share your dispatch ticket.'
+            : hasRef
+                ? `GCash Ref #${state.lastTicket.paymentRef} saved • Tap to view or share.`
+                : 'Tap to scan GCash QR, attach your Ref #, or share with dispatch.';
+    }
+    banner.style.display = 'flex';
+}
+
+function initSavedTicketBanner() {
+    const saved = loadLastTicketFromStorage();
+    if (saved) {
+        state.lastTicket = saved;
+        renderSavedTicketBanner();
+    }
+
+    const reopenBtn = document.getElementById('btn-reopen-ticket');
+    if (reopenBtn) {
+        reopenBtn.addEventListener('click', () => {
+            if (state.lastTicket) renderReceiptModal(state.lastTicket);
+        });
+    }
+
+    const dismissBtn = document.getElementById('btn-dismiss-ticket');
+    if (dismissBtn) {
+        dismissBtn.addEventListener('click', () => {
+            try {
+                localStorage.removeItem(LAST_TICKET_STORAGE_KEY);
+            } catch (_) {}
+            state.lastTicket = null;
+            renderSavedTicketBanner();
         });
     }
 }

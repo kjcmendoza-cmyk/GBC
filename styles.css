@@ -2172,8 +2172,9 @@ input:focus, select:focus, textarea:focus {
 }
 
 .admin-tab-nav {
-    grid-template-columns: repeat(2, 1fr);
-    width: 320px;
+    grid-template-columns: repeat(3, 1fr);
+    width: auto;
+    max-width: 480px;
     margin-bottom: 0;
 }
 

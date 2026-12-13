@@ -21,7 +21,10 @@ const adminState = {
     },
     alertsEnabled: false,
     initialOrdersLoaded: false,
-    knownOrderIds: new Set()
+    knownOrderIds: new Set(),
+    unreadNewOrders: 0,
+    calendarMonth: '',
+    selectedCalendarDate: ''
 };
 
 let unsubOrders = null;
@@ -299,19 +302,254 @@ function initAdminTabs() {
     });
 }
 
+function injectAdminEnhancementStyles() {
+    if (document.getElementById('admin-calendar-alert-styles')) return;
+    const style = document.createElement('style');
+    style.id = 'admin-calendar-alert-styles';
+    style.textContent = `
+        .alert-count-badge {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            min-width: 20px;
+            height: 20px;
+            padding: 0 6px;
+            border-radius: 999px;
+            background: #F59E0B;
+            color: #0E1116;
+            font-size: 0.72rem;
+            font-weight: 800;
+            margin-left: 4px;
+        }
+        #btn-toggle-alerts.has-new-alert {
+            border-color: #F59E0B !important;
+            background: rgba(245, 158, 11, 0.2) !important;
+            animation: alertBellPulse 1.4s ease-in-out infinite;
+        }
+        @keyframes alertBellPulse {
+            0%, 100% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.55); }
+            50% { box-shadow: 0 0 0 6px rgba(245, 158, 11, 0); }
+        }
+        .new-order-banner {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.75rem;
+            flex-wrap: wrap;
+            background: #FFFBEB;
+            border: 1.5px solid #F59E0B;
+            border-radius: 12px;
+            padding: 0.75rem 1rem;
+            margin-bottom: 1rem;
+            color: #78350F;
+            font-size: 0.86rem;
+        }
+        .new-order-banner-actions {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+        .cal-shell {
+            background: #FFFFFF;
+            border: 1px solid #E2E8F0;
+            border-radius: 14px;
+            padding: 1rem;
+        }
+        .cal-topbar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.75rem;
+            flex-wrap: wrap;
+            margin-bottom: 0.9rem;
+        }
+        .cal-month-title {
+            font-size: 1.08rem;
+            font-weight: 800;
+            color: #0E1116;
+            margin: 0;
+        }
+        .cal-nav-group {
+            display: flex;
+            align-items: center;
+            gap: 0.4rem;
+        }
+        .cal-nav-btn {
+            padding: 0.4rem 0.72rem;
+            border-radius: 8px;
+            border: 1px solid #CBD5E1;
+            background: #F8FAFC;
+            color: #1E293B;
+            font-size: 0.8rem;
+            font-weight: 700;
+            cursor: pointer;
+        }
+        .cal-nav-btn:hover { background: #E2E8F0; }
+        .cal-weekdays, .cal-grid {
+            display: grid;
+            grid-template-columns: repeat(7, minmax(0, 1fr));
+            gap: 6px;
+        }
+        .cal-weekdays {
+            margin-bottom: 6px;
+            text-align: center;
+            font-size: 0.74rem;
+            font-weight: 700;
+            color: #64748B;
+            text-transform: uppercase;
+        }
+        .cal-cell {
+            min-height: 86px;
+            border: 1px solid #E2E8F0;
+            border-radius: 10px;
+            padding: 6px;
+            background: #FFFFFF;
+            cursor: pointer;
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            transition: border-color 0.15s ease, background 0.15s ease;
+        }
+        .cal-cell:hover { border-color: #94A3B8; background: #F8FAFC; }
+        .cal-cell.is-muted { background: #F8FAFC; opacity: 0.55; }
+        .cal-cell.is-today { border-color: #1E3577; }
+        .cal-cell.is-selected { border: 2px solid #F59E0B; background: #FFFBEB; }
+        .cal-cell-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            font-size: 0.78rem;
+            font-weight: 700;
+            color: #1E293B;
+        }
+        .cal-block-dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: #DC2626;
+        }
+        .cal-event-pill {
+            font-size: 0.68rem;
+            font-weight: 700;
+            padding: 2px 5px;
+            border-radius: 5px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .cal-event-pill.st-pending { background: #FEF3C7; color: #92400E; }
+        .cal-event-pill.st-confirmed { background: #DBEAFE; color: #1E40AF; }
+        .cal-event-pill.st-completed { background: #D1FAE5; color: #065F46; }
+        .cal-more-tag {
+            font-size: 0.67rem;
+            font-weight: 700;
+            color: #475569;
+        }
+        .cal-day-drawer {
+            margin-top: 1rem;
+            padding-top: 0.9rem;
+            border-top: 1px solid #E2E8F0;
+        }
+        .cal-day-drawer-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.5rem;
+            flex-wrap: wrap;
+            margin-bottom: 0.65rem;
+        }
+        .cal-agenda-list {
+            display: grid;
+            gap: 0.5rem;
+        }
+        .cal-agenda-item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.75rem;
+            flex-wrap: wrap;
+            padding: 0.65rem 0.8rem;
+            border-radius: 10px;
+            border: 1px solid #E2E8F0;
+            background: #F8FAFC;
+            font-size: 0.82rem;
+        }
+        @media (max-width: 640px) {
+            .cal-cell { min-height: 64px; padding: 4px; }
+            .cal-event-pill { font-size: 0.62rem; padding: 1px 4px; }
+        }
+    `;
+    document.head.appendChild(style);
+}
+
+function updateAlertIndicator() {
+    const btn = document.getElementById('btn-toggle-alerts');
+    const badge = document.getElementById('pending-alert-badge');
+    const banner = document.getElementById('new-order-alert-banner');
+    const pendingCount = getNormalizedOrders().filter(o => o.status === 'pending').length;
+
+    if (badge) {
+        badge.textContent = String(pendingCount);
+        badge.style.display = pendingCount > 0 ? 'inline-flex' : 'none';
+    }
+    if (btn) {
+        btn.classList.toggle('has-new-alert', adminState.unreadNewOrders > 0);
+    }
+    if (banner) {
+        if (adminState.unreadNewOrders > 0) {
+            const count = adminState.unreadNewOrders;
+            banner.style.display = 'flex';
+            banner.innerHTML = `
+                <div>
+                    <strong>New Dispatch Alert:</strong> ${count} new pending ${count === 1 ? 'order' : 'orders'} received.
+                </div>
+                <div class="new-order-banner-actions">
+                    <button type="button" class="btn btn-primary" id="btn-view-new-orders">View Pending</button>
+                    <button type="button" class="btn btn-secondary" id="btn-dismiss-new-alert">Dismiss</button>
+                </div>
+            `;
+            document.getElementById('btn-view-new-orders')?.addEventListener('click', () => {
+                adminState.unreadNewOrders = 0;
+                const statusSel = document.getElementById('status-filter');
+                if (statusSel) statusSel.value = 'pending';
+                document.querySelector('.admin-tab-nav .tab-btn[data-target="admin-orders"]')?.click();
+                renderDashboard();
+            });
+            document.getElementById('btn-dismiss-new-alert')?.addEventListener('click', () => {
+                adminState.unreadNewOrders = 0;
+                updateAlertIndicator();
+            });
+        } else {
+            banner.style.display = 'none';
+        }
+    }
+}
+
 function initAlertToggle() {
+    injectAdminEnhancementStyles();
     const btn = document.getElementById('btn-toggle-alerts');
     if (!btn) return;
 
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', async () => {
         adminState.alertsEnabled = !adminState.alertsEnabled;
-        const label = btn.querySelector('span');
+        adminState.unreadNewOrders = 0;
+        const label = document.getElementById('alert-bell-label');
+        const icon = document.getElementById('alert-bell-icon');
         if (label) {
             label.textContent = adminState.alertsEnabled ? 'Alerts: Active' : 'Alerts: Muted';
         }
+        if (icon) {
+            icon.innerHTML = adminState.alertsEnabled
+                ? '<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/>'
+                : '<path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/><line x1="1" y1="1" x2="23" y2="23"/>';
+        }
+        updateAlertIndicator();
         if (adminState.alertsEnabled) {
+            if ('Notification' in window && Notification.permission === 'default') {
+                try { await Notification.requestPermission(); } catch (_) {}
+            }
             playNewOrderChime();
-            showAdminToast('Audio dispatch alerts enabled.', 'success');
+            showAdminToast('Live audio & visual dispatch alerts enabled.', 'success');
         } else {
             showAdminToast('Audio dispatch alerts muted.');
         }
@@ -367,8 +605,17 @@ async function startRealtimeListeners() {
         adminState.initialOrdersLoaded = true;
 
         if (hasNewPending) {
+            adminState.unreadNewOrders += 1;
             playNewOrderChime();
             showAdminToast('New dispatch order received!', 'success');
+            if (adminState.alertsEnabled && 'Notification' in window && Notification.permission === 'granted') {
+                try {
+                    new Notification('GBC Davao Dispatch', {
+                        body: 'A new customer booking just arrived in the dispatch queue.',
+                        icon: './gbc-logo.jpg'
+                    });
+                } catch (_) {}
+            }
         }
 
         const ticketIds = rawOrders.map(o => o.ticketId || o.id).filter(Boolean);
@@ -466,10 +713,150 @@ function getFilteredOrders() {
 }
 
 function renderDashboard() {
+    updateAlertIndicator();
     renderKpiSummary();
     renderFleetStrip();
     renderBlockedDates();
     renderOrdersList();
+    renderDispatchCalendar();
+}
+
+function orderCoversDate(order, isoDate) {
+    if (Array.isArray(order.schedule) && order.schedule.length > 0) {
+        return order.schedule.some(s => s.date === isoDate);
+    }
+    const start = order.startDate || order.preferredDate;
+    const end = order.endDate || start;
+    return Boolean(start && start <= isoDate && end >= isoDate);
+}
+
+function renderDispatchCalendar() {
+    const container = document.getElementById('dispatch-calendar-wrap');
+    if (!container) return;
+
+    const today = getLocalISODate(0);
+    if (!adminState.calendarMonth) adminState.calendarMonth = today.slice(0, 7);
+    if (!adminState.selectedCalendarDate) adminState.selectedCalendarDate = today;
+
+    const [year, month] = adminState.calendarMonth.split('-').map(Number);
+    const firstDay = new Date(year, month - 1, 1);
+    const startWeekday = firstDay.getDay();
+    const daysInMonth = new Date(year, month, 0).getDate();
+    const monthTitle = firstDay.toLocaleDateString('en-PH', { month: 'long', year: 'numeric' });
+
+    const activeOrders = getNormalizedOrders().filter(o => o.status !== 'cancelled');
+    const blockedSet = new Set(adminState.blockedDates.map(b => b.date).filter(Boolean));
+
+    const cells = [];
+    for (let i = 0; i < startWeekday; i++) {
+        cells.push('<div class="cal-cell is-muted"></div>');
+    }
+
+    for (let day = 1; day <= daysInMonth; day++) {
+        const iso = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+        const dayOrders = activeOrders.filter(o => orderCoversDate(o, iso));
+        const isBlocked = blockedSet.has(iso);
+        const cls = 'cal-cell'
+            + (iso === today ? ' is-today' : '')
+            + (iso === adminState.selectedCalendarDate ? ' is-selected' : '');
+
+        const pills = dayOrders.slice(0, 2).map(o => {
+            const shiftTag = o.type === 'rental' ? 'PC30' : getOrderShiftLabel(o);
+            return `<div class="cal-event-pill st-${escapeHtml(o.status)}">${escapeHtml(shiftTag)} · ${escapeHtml(o.customerName)}</div>`;
+        }).join('');
+        const more = dayOrders.length > 2 ? `<span class="cal-more-tag">+${dayOrders.length - 2} more</span>` : '';
+
+        cells.push(`
+            <div class="${cls}" data-cal-date="${iso}">
+                <div class="cal-cell-head">
+                    <span>${day}</span>
+                    ${isBlocked ? '<span class="cal-block-dot" title="Blocked date"></span>' : ''}
+                </div>
+                ${pills}
+                ${more}
+            </div>
+        `);
+    }
+
+    const selectedDate = adminState.selectedCalendarDate;
+    const selectedOrders = activeOrders.filter(o => orderCoversDate(o, selectedDate));
+    const selectedBlocks = adminState.blockedDates.filter(b => b.date === selectedDate);
+
+    const agendaHtml = selectedOrders.length
+        ? selectedOrders.map(o => `
+            <div class="cal-agenda-item">
+                <div>
+                    <strong>${escapeHtml(o.ticketId)}</strong> &bull; ${escapeHtml(o.serviceType)} (${escapeHtml(getOrderShiftLabel(o))})
+                    <div style="color:#475569; margin-top:2px;">
+                        ${escapeHtml(o.customerName)} &bull; ${escapeHtml(o.barangay)} &bull; <strong>${escapeHtml(o.totalEstimate)}</strong>
+                    </div>
+                </div>
+                <div style="display:flex; align-items:center; gap:0.45rem;">
+                    <span class="status-badge status-${escapeHtml(o.status)}">${escapeHtml(o.status)}</span>
+                    <button type="button" class="btn btn-purple-outline" onclick="openEditQuoteModal('${escapeHtml(o.id)}')">Edit</button>
+                </div>
+            </div>
+        `).join('')
+        : '<p style="color:var(--text-muted); font-size:0.84rem;">No active bookings scheduled for this date.</p>';
+
+    const blockNotice = selectedBlocks.length
+        ? `<div style="margin-bottom:0.6rem; font-size:0.8rem; color:#B91C1C; font-weight:700;">
+            Blocked: ${selectedBlocks.map(b => `${b.resource === 'truck' ? 'Dump Truck' : 'PC30 Backhoe'}${b.notes ? ` (${escapeHtml(b.notes)})` : ''}`).join(', ')}
+           </div>`
+        : '';
+
+    container.innerHTML = `
+        <div class="cal-shell">
+            <div class="cal-topbar">
+                <h3 class="cal-month-title">${escapeHtml(monthTitle)}</h3>
+                <div class="cal-nav-group">
+                    <button type="button" class="cal-nav-btn" id="cal-prev-month">&larr; Prev</button>
+                    <button type="button" class="cal-nav-btn" id="cal-today-btn">Today</button>
+                    <button type="button" class="cal-nav-btn" id="cal-next-month">Next &rarr;</button>
+                </div>
+            </div>
+            <div class="cal-weekdays">
+                <div>Sun</div><div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div>
+            </div>
+            <div class="cal-grid">${cells.join('')}</div>
+
+            <div class="cal-day-drawer">
+                <div class="cal-day-drawer-head">
+                    <strong>Schedule for ${escapeHtml(formatReadableDate(selectedDate))} (${selectedOrders.length})</strong>
+                    <button type="button" class="btn btn-toolbar-card" id="cal-open-orders-btn">Filter in Live Orders</button>
+                </div>
+                ${blockNotice}
+                <div class="cal-agenda-list">${agendaHtml}</div>
+            </div>
+        </div>
+    `;
+
+    const shiftMonth = (delta) => {
+        const dt = new Date(year, month - 1 + delta, 1);
+        adminState.calendarMonth = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
+        renderDispatchCalendar();
+    };
+
+    document.getElementById('cal-prev-month')?.addEventListener('click', () => shiftMonth(-1));
+    document.getElementById('cal-next-month')?.addEventListener('click', () => shiftMonth(1));
+    document.getElementById('cal-today-btn')?.addEventListener('click', () => {
+        adminState.calendarMonth = today.slice(0, 7);
+        adminState.selectedCalendarDate = today;
+        renderDispatchCalendar();
+    });
+    document.getElementById('cal-open-orders-btn')?.addEventListener('click', () => {
+        const dateFilter = document.getElementById('date-filter');
+        if (dateFilter) dateFilter.value = selectedDate === today ? 'today' : 'all';
+        document.querySelector('.admin-tab-nav .tab-btn[data-target="admin-orders"]')?.click();
+        renderDashboard();
+    });
+
+    container.querySelectorAll('.cal-cell[data-cal-date]').forEach(cell => {
+        cell.addEventListener('click', () => {
+            adminState.selectedCalendarDate = cell.dataset.calDate;
+            renderDispatchCalendar();
+        });
+    });
 }
 
 function renderKpiSummary() {

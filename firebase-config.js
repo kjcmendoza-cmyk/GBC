@@ -485,13 +485,16 @@ function planReservation(currentAvail, orderData, slotRequests, fleetLimits) {
                 peakUnits = Math.max(peakUnits, slice.am, slice.pm);
             }
 
+            const preservedStartDate = orderData.type === 'rental' && orderData.startDate
+                ? orderData.startDate
+                : plan.startDate;
             const preservedEndDate = orderData.type === 'rental' && orderData.endDate
                 ? (orderData.endDate > plan.endDate ? orderData.endDate : plan.endDate)
                 : plan.endDate;
 
             orderFields = {
                 schedule: plan.schedule,
-                startDate: plan.startDate,
+                startDate: preservedStartDate,
                 endDate: preservedEndDate,
                 shift: plan.shift,
                 requestedShift: req.shift || null,
@@ -501,7 +504,7 @@ function planReservation(currentAvail, orderData, slotRequests, fleetLimits) {
                 truckUnits: peakUnits
             };
             if (orderData.details) {
-                orderData.details.date = plan.startDate;
+                orderData.details.date = preservedStartDate;
             }
         }
     }
@@ -815,26 +818,31 @@ export const DbService = {
             };
             if (newMaterial !== null) bookingUpdates["details.material"] = newMaterial;
             if (newDate) {
-                bookingUpdates["details.date"] = newDate;
-                if (!allocation.startDate) {
-                    updatedOrder.startDate = newDate;
-                    bookingUpdates.startDate = newDate;
+                    bookingUpdates["details.date"] = newDate;
+                    if (!allocation.startDate) {
+                        updatedOrder.startDate = newDate;
+                        bookingUpdates.startDate = newDate;
+                    }
+                    if (!allocation.endDate) {
+                        updatedOrder.endDate = newDate;
+                        bookingUpdates.endDate = newDate;
+                    }
                 }
-                if (!allocation.endDate) {
-                    updatedOrder.endDate = newDate;
-                    bookingUpdates.endDate = newDate;
+                if (isRental) {
+                    const rentalStart = newDate || existingOrder.startDate || existingOrder.details?.date;
+                    if (rentalStart) {
+                        const finalDays = Math.max(1, parseInt(newQty, 10) || 1);
+                        const rentalEnd = addDaysToDateStr(rentalStart, finalDays - 1);
+                        updatedOrder.startDate = rentalStart;
+                        updatedOrder.endDate = rentalEnd;
+                        bookingUpdates.startDate = rentalStart;
+                        bookingUpdates.endDate = rentalEnd;
+                        if (updatedOrder.details?.hasHaul && Array.isArray(updatedOrder.schedule) && updatedOrder.schedule.length > 0) {
+                            updatedOrder.schedule = updatedOrder.schedule.map((s, i) => i === 0 ? { ...s, date: rentalStart } : s);
+                            bookingUpdates.schedule = updatedOrder.schedule;
+                        }
+                    }
                 }
-            }
-            if (isRental) {
-                const rentalStart = newDate || existingOrder.startDate || existingOrder.details?.date;
-                if (rentalStart) {
-                    const finalDays = Math.max(1, parseInt(newQty, 10) || 1);
-                    updatedOrder.startDate = rentalStart;
-                    updatedOrder.endDate = addDaysToDateStr(rentalStart, finalDays - 1);
-                    bookingUpdates.startDate = updatedOrder.startDate;
-                    bookingUpdates.endDate = updatedOrder.endDate;
-                }
-            }
 
             const oldSlots = getOrderSlotRequests(existingOrder);
             const newSlots = getOrderSlotRequests(updatedOrder);
