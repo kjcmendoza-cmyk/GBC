@@ -1800,25 +1800,61 @@ function setPinnedLocation(lat, lng, labelText, zoomLevel, options = {}) {
     }
 }
 
+const DAVAO_AREA_COORDS = [
+    { name: 'Waan', lat: 7.1520, lng: 125.5860 },
+    { name: 'Tigatto', lat: 7.1360, lng: 125.5980 },
+    { name: 'Buhangin', lat: 7.1130, lng: 125.6130 },
+    { name: 'Cabantian', lat: 7.1330, lng: 125.6160 },
+    { name: 'Indangan', lat: 7.1630, lng: 125.5950 },
+    { name: 'Mandug', lat: 7.1650, lng: 125.5760 },
+    { name: 'Communual', lat: 7.1430, lng: 125.6290 },
+    { name: 'Sasa', lat: 7.1230, lng: 125.6530 },
+    { name: 'Panacan', lat: 7.1520, lng: 125.6570 },
+    { name: 'Ilang', lat: 7.1750, lng: 125.6510 },
+    { name: 'Tibungco', lat: 7.1920, lng: 125.6450 },
+    { name: 'Bunawan', lat: 7.2350, lng: 125.6420 },
+    { name: 'Lasang', lat: 7.2720, lng: 125.6620 },
+    { name: 'Lanang', lat: 7.0980, lng: 125.6420 },
+    { name: 'Bajadas', lat: 7.0930, lng: 125.6140 },
+    { name: 'Agdao', lat: 7.0820, lng: 125.6260 },
+    { name: 'Poblacion', lat: 7.0660, lng: 125.6090 },
+    { name: 'Maa', lat: 7.0840, lng: 125.5840 },
+    { name: 'Matina', lat: 7.0580, lng: 125.5760 },
+    { name: 'Talomo', lat: 7.0510, lng: 125.5520 },
+    { name: 'Bangkal', lat: 7.0570, lng: 125.5630 },
+    { name: 'Ulas', lat: 7.0640, lng: 125.5340 },
+    { name: 'Catalunan', lat: 7.0860, lng: 125.5360 },
+    { name: 'Mintal', lat: 7.0890, lng: 125.5020 },
+    { name: 'Tugbok', lat: 7.1050, lng: 125.5010 },
+    { name: 'Calinan', lat: 7.1870, lng: 125.4530 },
+    { name: 'Toril', lat: 7.0180, lng: 125.4970 },
+    { name: 'Bago', lat: 7.0430, lng: 125.5230 },
+    { name: 'Dumoy', lat: 7.0320, lng: 125.5240 },
+    { name: 'Lizada', lat: 6.9930, lng: 125.4930 },
+    { name: 'Sirawan', lat: 6.9760, lng: 125.4850 }
+];
+
 function matchBarangayFromText(text) {
     if (!text) return false;
     const lower = text.toLowerCase();
 
-    // Match longest/most specific token first (e.g., "bunawan" before general words)
     let bestMatch = null;
     let bestLen = 0;
 
     getAllBarangays().forEach(b => {
         if (b.customQuote) return;
-        // Split combined names like "Bunawan / Lasang (North)" into ["bunawan", "lasang"]
-        const withoutParens = b.name.replace(/\s*\([^)]*\)\s*/g, ' ');
-        const tokens = withoutParens
-            .split(/[\/,&-]+/)
-            .map(part => part.replace(/\b(district|area|proper|poblacion)\b/gi, '').trim().toLowerCase())
-            .filter(part => part.length >= 4);
+        // Keep text inside parentheses too (e.g. "Bunawan District (Panacan / Tibungco)")
+        const tokens = b.name
+            .split(/[\/,&()\-]+/)
+            .map(part =>
+                part
+                    .replace(/\b(district|area|proper|poblacion|flat|upland|hq|free|delivery|custom|quote)\b/gi, '')
+                    .trim()
+                    .toLowerCase()
+            )
+            .filter(part => part.length >= 3);
 
         tokens.forEach(token => {
-            // Use word-boundary match so partial words don't misfire
             const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
             const regex = new RegExp(`\\b${escaped}\\b`, 'i');
             if (regex.test(lower) && token.length > bestLen) {
@@ -1839,6 +1875,22 @@ function matchBarangayFromText(text) {
 }
 
 function matchNearestBarangay(lat, lng, forceUpdate = false) {
+    // 1. First find nearest known Davao area by coordinates and match its name to the dropdown
+    let nearestArea = null;
+    let nearestAreaDist = Infinity;
+    DAVAO_AREA_COORDS.forEach(area => {
+        const d = Math.hypot(area.lat - lat, area.lng - lng);
+        if (d < nearestAreaDist) {
+            nearestAreaDist = d;
+            nearestArea = area;
+        }
+    });
+
+    if (nearestArea && nearestAreaDist < 0.15) {
+        if (matchBarangayFromText(nearestArea.name)) return;
+    }
+
+    // 2. Fallback to any barangay objects that carry their own lat/lng
     const withCoords = getAllBarangays().filter(b => typeof b.lat === 'number' && typeof b.lng === 'number');
     if (!withCoords.length) return;
 
