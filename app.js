@@ -85,7 +85,61 @@ function formatFriendlyDayLabel(isoDate) {
     if (isoDate === addDaysISO(today, 1)) return 'Tomorrow';
     return formatReadableDate(isoDate);
 }
+function formatCompactScheduleDate(isoDate) {
+    if (!isoDate) return '—';
+    const today = getTodayISO();
+    const [y, m, d] = String(isoDate).split('-').map(Number);
+    const dateObj = new Date(y, m - 1, d);
+    const shortDate = dateObj.toLocaleDateString('en-PH', { month: 'short', day: 'numeric' });
 
+    if (isoDate === today) return `Today · ${shortDate}`;
+    if (isoDate === addDaysISO(today, 1)) return `Tomorrow · ${shortDate}`;
+
+    const weekday = dateObj.toLocaleDateString('en-PH', { weekday: 'short' });
+    return `${weekday}, ${shortDate}`;
+}
+
+function renderScheduleBreakdownCard(note) {
+    const isMulti = note.schedule.length > 1;
+    const title = isMulti
+        ? `Multi-Day Delivery Plan · ${note.totalDays} Days`
+        : 'Split-Shift Delivery Plan';
+    const subtitle = `${note.totalLoads} ${note.totalLoads === 1 ? 'load' : 'loads'} scheduled across ${isMulti ? `${note.totalDays} days` : 'Morning & Afternoon'}`;
+
+    const itemsHtml = note.schedule.map(slice => {
+        const dateLabel = formatCompactScheduleDate(slice.date);
+        let shiftText = '';
+
+        if (note.tier === 3) {
+            const loads = Number(slice.am || 0);
+            shiftText = `${loads} ${loads === 1 ? 'load' : 'loads'} (Full Day)`;
+        } else {
+            const parts = [];
+            if (slice.am > 0) parts.push(`${slice.am} AM`);
+            if (slice.pm > 0) parts.push(`${slice.pm} PM`);
+            shiftText = parts.join(' · ');
+        }
+
+        return `
+            <div class="schedule-day-chip">
+                <span class="schedule-day-date">${escapeHtml(dateLabel)}</span>
+                <span class="schedule-day-shifts">${escapeHtml(shiftText)}</span>
+            </div>
+        `;
+    }).join('');
+
+    return `
+        <div class="schedule-plan-card">
+            <div class="schedule-plan-header">
+                <span class="schedule-plan-title">${escapeHtml(title)}</span>
+                <span class="schedule-plan-sub">${escapeHtml(subtitle)}</span>
+            </div>
+            <div class="schedule-plan-grid">
+                ${itemsHtml}
+            </div>
+        </div>
+    `;
+}
 function showToast(message, type = 'default') {
     const toast = document.getElementById('app-toast');
     if (!toast) return;
@@ -532,7 +586,11 @@ function getShiftNote(shift, ctx) {
         return {
             text: `Multi-day schedule (${plan.totalDays} days): ${breakdown}.`,
             isWarning: true,
-            nextSlot: null
+            nextSlot: null,
+            schedule: plan.schedule,
+            totalDays: plan.totalDays,
+            totalLoads: ctx.count,
+            tier: ctx.tier
         };
     }
 
@@ -540,7 +598,11 @@ function getShiftNote(shift, ctx) {
         return {
             text: `Split schedule: ${plan.shiftLoads.am} ${plan.shiftLoads.am === 1 ? 'load' : 'loads'} in the Morning and ${plan.shiftLoads.pm} in the Afternoon.`,
             isWarning: true,
-            nextSlot: null
+            nextSlot: null,
+            schedule: plan.schedule,
+            totalDays: 1,
+            totalLoads: ctx.count,
+            tier: ctx.tier
         };
     }
 
@@ -582,10 +644,12 @@ function renderShiftPickers() {
         const noteEl = document.getElementById(`${prefix}-shift-note`);
         if (noteEl) {
             const note = getShiftNote(selected, ctx);
-            noteEl.classList.toggle('is-warning', note.isWarning);
+            noteEl.classList.toggle('is-warning', note.isWarning && !note.schedule);
 
             if (!note.text) {
                 noteEl.innerHTML = '';
+            } else if (note.schedule && note.schedule.length > 0) {
+                noteEl.innerHTML = renderScheduleBreakdownCard(note);
             } else if (note.nextSlot) {
                 const btnText = formatNextSlotButtonLabel(note.nextSlot, ctx.far);
                 noteEl.innerHTML = `

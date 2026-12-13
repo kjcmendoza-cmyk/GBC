@@ -3242,3 +3242,59 @@ header a[href^="tel:"] svg {
     color: var(--amber-dark);
     margin-bottom: 0.15rem;
 }
+.schedule-plan-card {
+    margin-top: 0.65rem;
+    padding: 0.85rem 0.95rem;
+    background: var(--amber-soft);
+    border: 1.5px solid var(--amber-border);
+    border-radius: 12px;
+}
+
+.schedule-plan-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.35rem;
+    margin-bottom: 0.65rem;
+}
+
+.schedule-plan-title {
+    font-size: 0.84rem;
+    font-weight: 800;
+    color: var(--amber-dark);
+}
+
+.schedule-plan-sub {
+    font-size: 0.74rem;
+    font-weight: 600;
+    color: var(--text-muted);
+}
+
+.schedule-plan-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(145px, 1fr));
+    gap: 0.45rem;
+}
+
+.schedule-day-chip {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    padding: 0.48rem 0.65rem;
+    background: #FFFFFF;
+    border: 1px solid var(--amber-border);
+    border-radius: 8px;
+}
+
+.schedule-day-date {
+    font-size: 0.74rem;
+    font-weight: 700;
+    color: var(--text-dark);
+}
+
+.schedule-day-shifts {
+    font-size: 0.76rem;
+    font-weight: 700;
+    color: var(--amber-dark);
+}
