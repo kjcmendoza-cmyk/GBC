@@ -93,7 +93,7 @@
         <section id="tab-supply" class="tab-content active">
             <div class="section-header">
                 <h2>Material Supply</h2>
-                <span class="badge-green">Fixed Barangay Rates</span>
+                <span class="badge-green">Distance-Based Rates</span>
             </div>
             <p class="sub-text">Select your construction aggregate below for instant barangay delivery pricing.</p>
             
@@ -182,7 +182,7 @@
 
             <div class="form-grid-2">
                 <div class="form-group">
-                    <label for="supply-brgy">Delivery Barangay</label>
+                    <label for="supply-brgy">Delivery Distance Zone</label>
                     <select id="supply-brgy" class="brgy-select"></select>
                 </div>
                 
@@ -223,7 +223,7 @@
 
             <div class="price-summary">
                 <div class="summary-row"><span>Material Cost</span> <span id="supply-mat-cost">₱0.00</span></div>
-                <div class="summary-row"><span>Barangay Delivery Fee <small class="muted-note">(per load)</small></span> <span id="supply-del-fee" class="fee-placeholder">Select barangay</span></div>
+                <div class="summary-row"><span>Distance Delivery Fee <small class="muted-note">(per load)</small></span> <span id="supply-del-fee" class="fee-placeholder">Pin site or select zone</span></div>
                 <div class="summary-total"><span>Total Estimate</span> <span id="supply-total">₱0.00</span></div>
             </div>
             
@@ -299,7 +299,7 @@
 
             <div class="form-grid-2">
                 <div class="form-group">
-                    <label for="hauling-brgy">Pickup Barangay</label>
+                    <label for="hauling-brgy">Pickup Distance Zone</label>
                     <select id="hauling-brgy" class="brgy-select"></select>
                 </div>
                 
@@ -341,7 +341,7 @@
             <div class="price-summary">
                 <div class="summary-row"><span>Hauling Fee</span> <span id="hauling-fee">₱0.00</span></div>
                 <div class="summary-row" id="hauling-backhoe-row" style="display:none;"><span>Backhoe Loading Add-on</span> <span id="hauling-backhoe-fee">₱0.00</span></div>
-                <div class="summary-row"><span>Location Surcharge <small class="muted-note">(per load)</small></span> <span id="hauling-loc-fee" class="fee-placeholder">Select barangay</span></div>
+                <div class="summary-row"><span>Distance Surcharge <small class="muted-note">(per load)</small></span> <span id="hauling-loc-fee" class="fee-placeholder">Pin site or select zone</span></div>
                 <div class="summary-total"><span>Total Estimate</span> <span id="hauling-total">₱0.00</span></div>
             </div>
 
@@ -438,7 +438,7 @@
 
             <div class="form-grid-2">
                 <div class="form-group">
-                    <label for="rental-brgy">Mobilization Barangay</label>
+                    <label for="rental-brgy">Mobilization Distance Zone</label>
                     <select id="rental-brgy" class="brgy-select"></select>
                 </div>
 
@@ -456,7 +456,7 @@
 
             <div class="price-summary">
                 <div class="summary-row"><span>Daily Rate &times; Days</span> <span id="rental-base">₱0.00</span></div>
-                <div class="summary-row"><span>Equipment Mobilization</span> <span id="rental-mob" class="fee-placeholder">Select barangay</span></div>
+                <div class="summary-row"><span>Equipment Mobilization</span> <span id="rental-mob" class="fee-placeholder">Pin site or select zone</span></div>
                 <div class="summary-row" id="rental-haul-row" style="display:none;"><span>Hauling Add-on</span> <span id="rental-haul-fee">₱0.00</span></div>
                 <div class="summary-total"><span>Total Estimate</span> <span id="rental-total">₱0.00</span></div>
             </div>
@@ -506,7 +506,7 @@
 
             <div class="checkout-schedule-preview">
                 <div>
-                    <small>Barangay / Area</small>
+                    <small>Distance Zone</small>
                     <strong id="checkout-schedule-brgy">&mdash;</strong>
                 </div>
                 <div>

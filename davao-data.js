@@ -2,90 +2,39 @@
 import { DbService, DEMO_MODE } from './firebase-config.js';
 
 export const DefaultData = {
+    hqCoords: { lat: 7.1438, lng: 125.5892, label: "Waan HQ" },
     barangays: [
         {
-            name: "Poblacion District (Flat)",
-            district: "District 1 — Poblacion",
+            name: "0 – 10 km from Waan HQ (Free)",
+            district: "Zone 1",
+            maxKm: 10,
             fee: 0,
             deliveryFee: 0,
             haulingSurcharge: 0,
-            mobilizationFee: 0,
-            lat: 7.0731,
-            lng: 125.6128
+            mobilizationFee: 0
         },
         {
-            name: "Talomo District (Flat)",
-            district: "District 1 — Talomo",
-            fee: 0,
-            deliveryFee: 0,
-            haulingSurcharge: 0,
-            mobilizationFee: 0,
-            lat: 7.0569,
-            lng: 125.5486
-        },
-        {
-            name: "Agdao District (Flat)",
-            district: "District 2 — Agdao",
-            fee: 0,
-            deliveryFee: 0,
-            haulingSurcharge: 0,
-            mobilizationFee: 0,
-            lat: 7.0886,
-            lng: 125.6267
-        },
-        {
-            name: "Buhangin District (Flat)",
-            district: "District 2 — Buhangin",
-            fee: 0,
-            deliveryFee: 0,
-            haulingSurcharge: 0,
-            mobilizationFee: 0,
-            lat: 7.1165,
-            lng: 125.6152
-        },
-        {
-            name: "Waan (HQ / Free)",
-            district: "District 2 — Buhangin",
-            fee: 0,
-            deliveryFee: 0,
-            haulingSurcharge: 0,
-            mobilizationFee: 0,
-            lat: 7.1438,
-            lng: 125.5892
-        },
-        {
-            name: "Toril (Outer)",
-            district: "District 3 — Outer Areas",
+            name: "10.1 – 20 km from Waan HQ (+₱500)",
+            district: "Zone 2",
+            maxKm: 20,
             fee: 500,
             deliveryFee: 500,
             haulingSurcharge: 500,
-            mobilizationFee: 500,
-            lat: 7.0186,
-            lng: 125.4958
+            mobilizationFee: 500
         },
         {
-            name: "Tugbok (Outer)",
-            district: "District 3 — Outer Areas",
-            fee: 500,
-            deliveryFee: 500,
-            haulingSurcharge: 500,
-            mobilizationFee: 500,
-            lat: 7.0825,
-            lng: 125.4981
-        },
-        {
-            name: "Calinan (Outer)",
-            district: "District 3 — Outer Areas",
+            name: "20.1 – 30 km from Waan HQ (+₱1,000)",
+            district: "Zone 3",
+            maxKm: 30,
             fee: 1000,
             deliveryFee: 1000,
             haulingSurcharge: 1000,
-            mobilizationFee: 1000,
-            lat: 7.1872,
-            lng: 125.4536
+            mobilizationFee: 1000
         },
         {
-            name: "Other / Outer Davao Area (Custom Quote)",
-            district: "Outer / Custom Quote",
+            name: "Over 30 km / Outer Davao (Custom Quote)",
+            district: "Zone 4",
+            maxKm: Infinity,
             fee: 0,
             deliveryFee: 0,
             haulingSurcharge: 0,
@@ -137,7 +86,9 @@ export const DefaultData = {
 let currentData = null;
 
 function mergeBarangays(remoteList) {
-    if (!Array.isArray(remoteList) || !remoteList.length) {
+    // Only use remote list if it has already been migrated to distance tiers (has maxKm)
+    const hasDistanceTiers = Array.isArray(remoteList) && remoteList.some(b => typeof b.maxKm === 'number');
+    if (!hasDistanceTiers) {
         return DefaultData.barangays.map(b => ({ ...b }));
     }
 
@@ -149,6 +100,7 @@ function mergeBarangays(remoteList) {
         return {
             ...base,
             ...item,
+            maxKm: item.customQuote ? Infinity : Number(item.maxKm ?? base.maxKm ?? Infinity),
             fee,
             deliveryFee: Number(item.deliveryFee ?? fee),
             haulingSurcharge: Number(item.haulingSurcharge ?? fee),

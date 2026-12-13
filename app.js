@@ -334,7 +334,7 @@ function populateBarangaySelects() {
 
         const placeholder = document.createElement('option');
         placeholder.value = '';
-        placeholder.textContent = '-- Select Barangay --';
+        placeholder.textContent = '-- Select Distance Zone --';
         sel.appendChild(placeholder);
 
         groups.forEach((items, district) => {
@@ -1464,7 +1464,7 @@ function recalculateAll() {
     if (supMatEl) supMatEl.textContent = formatPeso(sup.matCost);
     if (supDelEl) {
         if (!sup.feeInfo.isSelected) {
-            supDelEl.textContent = 'Select barangay';
+            supDelEl.textContent = 'Pin site or select zone';
             supDelEl.className = 'fee-placeholder';
         } else if (sup.feeInfo.isCustom) {
             supDelEl.textContent = 'Custom quote';
@@ -1502,7 +1502,7 @@ function recalculateAll() {
     if (haulBhFee) haulBhFee.textContent = formatPeso(haul.backhoeFee);
     if (haulLocEl) {
         if (!haul.feeInfo.isSelected) {
-            haulLocEl.textContent = 'Select barangay';
+            haulLocEl.textContent = 'Pin site or select zone';
             haulLocEl.className = 'fee-placeholder';
         } else if (haul.feeInfo.isCustom) {
             haulLocEl.textContent = 'Custom quote';
@@ -1532,7 +1532,7 @@ function recalculateAll() {
     if (rentBaseEl) rentBaseEl.textContent = formatPeso(rent.baseCost);
     if (rentMobEl) {
         if (!rent.feeInfo.isSelected) {
-            rentMobEl.textContent = 'Select barangay';
+            rentMobEl.textContent = 'Pin site or select zone';
             rentMobEl.className = 'fee-placeholder';
         } else if (rent.feeInfo.isCustom) {
             rentMobEl.textContent = 'Custom quote';
@@ -1685,9 +1685,6 @@ async function searchDavaoLocation(queryText, resultsList, searchInput) {
                 searchInput.value = place.display_name.split(',')[0].trim();
                 resultsList.style.display = 'none';
                 setPinnedLocation(lat, lng, place.display_name, 16);
-                if (!matchBarangayFromText(place.display_name)) {
-                    matchNearestBarangay(lat, lng, true);
-                }
             });
             resultsList.appendChild(li);
         });
@@ -1753,6 +1750,66 @@ async function reverseGeocodeDavao(lat, lng) {
     };
 }
 
+let routeCalcSeq = 0;
+
+function haversineKm(lat1, lng1, lat2, lng2) {
+    const toRad = d => (d * Math.PI) / 180;
+    const dLat = toRad(lat2 - lat1);
+    const dLng = toRad(lng2 - lng1);
+    const a = Math.sin(dLat / 2) ** 2 +
+              Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+    return 6371 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+async function getRoadDistanceKm(destLat, destLng) {
+    const hq = DefaultData.hqCoords || { lat: 7.1438, lng: 125.5892 };
+    try {
+        const url = `https://router.project-osrm.org/route/v1/driving/${hq.lng},${hq.lat};${destLng},${destLat}?overview=false`;
+        const res = await fetch(url);
+        if (res.ok) {
+            const data = await res.json();
+            const meters = data?.routes?.[0]?.distance;
+            if (typeof meters === 'number') {
+                return { km: Number((meters / 1000).toFixed(1)), estimated: false };
+            }
+        }
+    } catch (_) {}
+
+    // Fallback if OSRM is unreachable: straight-line * 1.35 road factor
+    const estKm = haversineKm(hq.lat, hq.lng, destLat, destLng) * 1.35;
+    return { km: Number(estKm.toFixed(1)), estimated: true };
+}
+
+function applyBarangaySelection(brgyName) {
+    if (!brgyName) return;
+    document.querySelectorAll('.brgy-select').forEach(sel => {
+        sel.value = brgyName;
+    });
+    recalculateAll();
+}
+
+async function updateDistanceTierFromPin(lat, lng) {
+    const seq = ++routeCalcSeq;
+    const { km, estimated } = await getRoadDistanceKm(lat, lng);
+    if (seq !== routeCalcSeq) return; // Ignore stale response
+
+    state.pinnedDistanceKm = km;
+    const tiers = getAllBarangays();
+    const matched = tiers.find(t => !t.customQuote && km <= Number(t.maxKm))
+                 || tiers.find(t => t.customQuote)
+                 || tiers[tiers.length - 1];
+
+    if (matched) {
+        applyBarangaySelection(matched.name);
+    }
+
+    const labelEl = document.getElementById('map-pinned-label');
+    if (labelEl) {
+        const kmTag = `${estimated ? '~' : ''}${km} km by road from Waan HQ`;
+        labelEl.textContent = `Pinned: ${Number(lat).toFixed(5)}, ${Number(lng).toFixed(5)} • ${kmTag} (${state.pinnedLabel})`;
+    }
+}
+
 function setPinnedLocation(lat, lng, labelText, zoomLevel, options = {}) {
     const fixedLat = Number(lat.toFixed(6));
     const fixedLng = Number(lng.toFixed(6));
@@ -1774,12 +1831,12 @@ function setPinnedLocation(lat, lng, labelText, zoomLevel, options = {}) {
     if (resultsList) resultsList.style.display = 'none';
 
     if (labelEl) {
-        const statusText = options.reverseLookup ? 'Locating street...' : state.pinnedLabel;
+        const statusText = options.reverseLookup ? 'Locating street & road distance...' : 'Calculating road distance...';
         labelEl.textContent = `Pinned: ${fixedLat}, ${fixedLng} (${statusText})`;
     }
 
-    // Update barangay immediately by coordinates on every move
-    matchNearestBarangay(lat, lng, true);
+    // Calculate road distance from Waan HQ and select matching distance tier
+    updateDistanceTierFromPin(fixedLat, fixedLng);
 
     if (options.reverseLookup) {
         const seq = ++reverseGeocodeSeq;
@@ -1791,151 +1848,12 @@ function setPinnedLocation(lat, lng, labelText, zoomLevel, options = {}) {
             state.pinnedLabel = fullAddress;
             if (searchInput) searchInput.value = shortName;
             if (labelEl) {
-                labelEl.textContent = `Pinned: ${fixedLat}, ${fixedLng} (${fullAddress})`;
-            }
-            if (!matchBarangayFromText(fullAddress)) {
-                matchNearestBarangay(fixedLat, fixedLng, true);
+                const kmPart = typeof state.pinnedDistanceKm === 'number'
+                    ? ` • ${state.pinnedDistanceKm} km by road from Waan HQ`
+                    : '';
+                labelEl.textContent = `Pinned: ${fixedLat}, ${fixedLng}${kmPart} (${fullAddress})`;
             }
         }, 300);
-    }
-}
-
-const DAVAO_AREA_COORDS = [
-    { name: 'Waan', district: 'Buhangin', lat: 7.1520, lng: 125.5860 },
-    { name: 'Tigatto', district: 'Buhangin', lat: 7.1360, lng: 125.5980 },
-    { name: 'Buhangin', district: 'Buhangin', lat: 7.1130, lng: 125.6130 },
-    { name: 'Cabantian', district: 'Buhangin', lat: 7.1330, lng: 125.6160 },
-    { name: 'Indangan', district: 'Buhangin', lat: 7.1630, lng: 125.5950 },
-    { name: 'Mandug', district: 'Buhangin', lat: 7.1650, lng: 125.5760 },
-    { name: 'Communal', district: 'Buhangin', lat: 7.1430, lng: 125.6290 },
-    { name: 'Sasa', district: 'Buhangin', lat: 7.1230, lng: 125.6530 },
-    { name: 'Panacan', district: 'Bunawan', lat: 7.1520, lng: 125.6570 },
-    { name: 'Ilang', district: 'Bunawan', lat: 7.1750, lng: 125.6510 },
-    { name: 'Tibungco', district: 'Bunawan', lat: 7.1920, lng: 125.6450 },
-    { name: 'Bunawan', district: 'Bunawan', lat: 7.2350, lng: 125.6420 },
-    { name: 'Lasang', district: 'Bunawan', lat: 7.2720, lng: 125.6620 },
-    { name: 'Lanang', district: 'Buhangin', lat: 7.0980, lng: 125.6420 },
-    { name: 'Bajadas', district: 'Poblacion', lat: 7.0930, lng: 125.6140 },
-    { name: 'Agdao', district: 'Agdao', lat: 7.0820, lng: 125.6260 },
-    { name: 'Poblacion', district: 'Poblacion', lat: 7.0660, lng: 125.6090 },
-    { name: 'Maa', district: 'Talomo', lat: 7.0840, lng: 125.5840 },
-    { name: 'Matina', district: 'Talomo', lat: 7.0580, lng: 125.5760 },
-    { name: 'Talomo', district: 'Talomo', lat: 7.0510, lng: 125.5520 },
-    { name: 'Bangkal', district: 'Talomo', lat: 7.0570, lng: 125.5630 },
-    { name: 'Ulas', district: 'Talomo', lat: 7.0640, lng: 125.5340 },
-    { name: 'Catalunan', district: 'Talomo', lat: 7.0860, lng: 125.5360 },
-    { name: 'Mintal', district: 'Tugbok', lat: 7.0890, lng: 125.5020 },
-    { name: 'Tugbok', district: 'Tugbok', lat: 7.1050, lng: 125.5010 },
-    { name: 'Calinan', district: 'Calinan', lat: 7.1870, lng: 125.4530 },
-    { name: 'Toril', district: 'Toril', lat: 7.0180, lng: 125.4970 },
-    { name: 'Bago', district: 'Talomo', lat: 7.0430, lng: 125.5230 },
-    { name: 'Dumoy', district: 'Talomo', lat: 7.0320, lng: 125.5240 },
-    { name: 'Lizada', district: 'Toril', lat: 6.9930, lng: 125.4930 },
-    { name: 'Sirawan', district: 'Toril', lat: 6.9760, lng: 125.4850 }
-];
-
-function extractLocationTokens(str) {
-    return String(str || '')
-        .split(/[\/,&()\-]+/)
-        .map(part =>
-            part
-                .replace(/\b(district|area|proper|poblacion|flat|upland|hq|free|delivery|custom|quote)\b/gi, '')
-                .trim()
-                .toLowerCase()
-        )
-        .filter(part => part.length >= 3);
-}
-
-function applyBarangaySelection(brgyName) {
-    if (!brgyName) return;
-    document.querySelectorAll('.brgy-select').forEach(sel => {
-        sel.value = brgyName;
-    });
-    recalculateAll();
-}
-
-function matchBarangayFromText(text) {
-    if (!text) return false;
-    const lower = text.toLowerCase();
-    const barangays = getAllBarangays().filter(b => !b.customQuote);
-
-    // Pass 1: Match specific barangay name (b.name)
-    let bestMatch = null;
-    let bestLen = 0;
-
-    barangays.forEach(b => {
-        extractLocationTokens(b.name).forEach(token => {
-            const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-            const regex = new RegExp(`\\b${escaped}\\b`, 'i');
-            if (regex.test(lower) && token.length > bestLen) {
-                bestLen = token.length;
-                bestMatch = b;
-            }
-        });
-    });
-
-    if (bestMatch) {
-        applyBarangaySelection(bestMatch.name);
-        return true;
-    }
-
-    // Pass 2: Match district name (b.district) if the specific barangay isn't listed individually
-    let districtMatch = null;
-    let districtLen = 0;
-
-    barangays.forEach(b => {
-        extractLocationTokens(b.district).forEach(token => {
-            const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-            const regex = new RegExp(`\\b${escaped}\\b`, 'i');
-            if (regex.test(lower) && token.length > districtLen) {
-                districtLen = token.length;
-                districtMatch = b;
-            }
-        });
-    });
-
-    if (districtMatch) {
-        applyBarangaySelection(districtMatch.name);
-        return true;
-    }
-
-    return false;
-}
-
-function matchNearestBarangay(lat, lng, forceUpdate = false) {
-    // 1. Find nearest known Davao area by coordinates and match its name or district
-    let nearestArea = null;
-    let nearestAreaDist = Infinity;
-    DAVAO_AREA_COORDS.forEach(area => {
-        const d = Math.hypot(area.lat - lat, area.lng - lng);
-        if (d < nearestAreaDist) {
-            nearestAreaDist = d;
-            nearestArea = area;
-        }
-    });
-
-    if (nearestArea && nearestAreaDist < 0.15) {
-        if (matchBarangayFromText(`${nearestArea.name}, ${nearestArea.district}`)) return;
-    }
-
-    // 2. Fallback to any barangay objects that carry their own lat/lng
-    const withCoords = getAllBarangays().filter(b => typeof b.lat === 'number' && typeof b.lng === 'number');
-    if (!withCoords.length) return;
-
-    let best = null;
-    let bestDist = Infinity;
-    withCoords.forEach(b => {
-        const d = Math.hypot(b.lat - lat, b.lng - lng);
-        if (d < bestDist) {
-            bestDist = d;
-            best = b;
-        }
-    });
-
-    if (best && bestDist < 0.25) {
-        if (forceUpdate || !document.querySelector('.brgy-select')?.value) {
-            applyBarangaySelection(best.name);
-        }
     }
 }
 
@@ -1953,7 +1871,7 @@ window.prepareCheckout = function (serviceType) {
             return;
         }
         if (!sup.brgyName) {
-            showToast('Please select your Delivery Barangay.', 'error');
+            showToast('Please pin your site or select a Delivery Distance Zone.', 'error');
             document.getElementById('supply-brgy')?.focus();
             return;
         }
@@ -2030,7 +1948,7 @@ window.prepareCheckout = function (serviceType) {
         const haul = getHaulingSummary();
         const date = document.getElementById('hauling-date')?.value || '';
         if (!haul.brgyName) {
-            showToast('Please select your Pickup Barangay.', 'error');
+            showToast('Please pin your site or select a Pickup Distance Zone.', 'error');
             document.getElementById('hauling-brgy')?.focus();
             return;
         }
@@ -2126,7 +2044,7 @@ window.prepareCheckout = function (serviceType) {
         const rent = getRentalSummary();
         const date = document.getElementById('rental-date')?.value || '';
         if (!rent.brgyName) {
-            showToast('Please select your Mobilization Barangay.', 'error');
+            showToast('Please pin your site or select a Mobilization Distance Zone.', 'error');
             document.getElementById('rental-brgy')?.focus();
             return;
         }
@@ -2413,8 +2331,8 @@ function renderReceiptModal(ticket) {
                     <strong>${escapeHtml(formatOrderDateRange(ticket))}</strong>
                 </div>
                 <div>
-                    <small>Barangay</small>
-                    <strong>${escapeHtml(d.barangay)}</strong>
+                     <small>Distance Zone</small>
+                     <strong>${escapeHtml(d.barangay)}</strong>
                 </div>
                 <div>
                     <small>Payment Method</small>
@@ -2573,12 +2491,12 @@ function downloadQuotePng(t) {
     // Customer Info
     let y = 242;
     const metaRows = [
-        ['Customer:', `${c.name} (${c.phone})`],
-        ...(shiftText ? [['Shift:', shiftText]] : []),
-        ['Barangay:', d.barangay],
-        ['Site Address:', c.address],
-        ['Payment:', `${d.paymentMethod === 'COD' ? 'Cash on Delivery (COD)' : 'GCash / Bank Transfer'}${t.paymentRef ? ' • Ref: ' + t.paymentRef : ''}`]
-    ];
+    ['Customer:', `${c.name} (${c.phone})`],
+    ...(shiftText ? [['Shift:', shiftText]] : []),
+    ['Distance Zone:', d.barangay],
+    ['Site Address:', c.address],
+    ['Payment:', `${d.paymentMethod === 'COD' ? 'Cash on Delivery (COD)' : 'GCash / Bank Transfer'}${t.paymentRef ? ' • Ref: ' + t.paymentRef : ''}`]
+];
 
     metaRows.forEach(([label, val]) => {
         ctx.fillStyle = '#64748B';
