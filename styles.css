@@ -3226,3 +3226,19 @@ header a[href^="tel:"] svg {
     border-color: var(--obsidian-950);
     color: #FFFFFF;
 }
+
+.tier3-banner {
+    background: var(--amber-soft);
+    border: 1.5px solid var(--amber-border);
+    border-radius: 11px;
+    padding: 0.78rem 0.9rem;
+    font-size: 0.82rem;
+    color: var(--text-dark);
+    line-height: 1.4;
+}
+
+.tier3-banner strong {
+    display: block;
+    color: var(--amber-dark);
+    margin-bottom: 0.15rem;
+}

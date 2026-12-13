@@ -59,14 +59,18 @@ function addDaysToDateStr(dateStr, daysToAdd) {
 }
 
 // =========================================
-// SHIFT & ZONE RULES (shared by app.js and admin.js)
+// 3-TIER DAVAO DISTANCE & SHIFT RULES (shared by app.js and admin.js)
 // =========================================
 export const SHIFT_LABELS = {
     AM: 'Morning: 8 AM – 12 PM',
     PM: 'Afternoon: 1 PM – 5 PM'
 };
-export const FAR_ZONE_FEE = 1000;
-const SHIFT_CUTOFF_MINUTES = { AM: 11 * 60 + 30, PM: 15 * 60 };
+export const TIER_2_MAX_FEE = 1000;
+export const FAR_ZONE_FEE = 1000; // Legacy alias
+
+const AM_CUTOFF_MINUTES = 11 * 60 + 30; // 11:30 AM (690 mins)
+const PM_CUTOFF_TIER_1 = 15 * 60;       // 3:00 PM (900 mins)
+const PM_CUTOFF_TIER_2 = 14 * 60;       // 2:00 PM (840 mins)
 
 function toCount(value) {
     const n = Number(value);
@@ -82,18 +86,46 @@ export function getManilaNow(now = new Date()) {
     };
 }
 
-export function isShiftClosed(dateStr, shift, now = new Date()) {
-    const manila = getManilaNow(now);
-    if (!dateStr) return false;
-    if (dateStr < manila.date) return true;
-    return dateStr === manila.date && manila.minutes >= SHIFT_CUTOFF_MINUTES[shift];
+/**
+ * Classifies a Davao barangay into one of 3 dispatch tiers:
+ * - Tier 1 (City Core): fee === 0 and not custom quote -> 1 shift/load, PM cutoff 3:00 PM
+ * - Tier 2 (Highway / Outer Urban): 0 < fee <= 1000 -> 1 shift/load, PM cutoff 2:00 PM
+ * - Tier 3 (Upland / Remote): customQuote or fee > 1000 -> Full-day hold (AM+PM), AM only
+ */
+export function getBarangayTier(brgy) {
+    if (!brgy) return 1;
+    const isCustom = Boolean(
+        brgy.customQuote ||
+        brgy.isCustom ||
+        /other|custom quote|outer davao|paquibato|marilog/i.test(brgy.name || '')
+    );
+    const fees = [brgy.fee, brgy.deliveryFee, brgy.haulingSurcharge, brgy.mobilizationFee]
+        .map(v => Number(v))
+        .filter(v => Number.isFinite(v));
+    const maxFee = fees.length ? Math.max(...fees) : 0;
+    const hasNegative = fees.some(v => v < 0);
+
+    if (isCustom || hasNegative || maxFee > TIER_2_MAX_FEE) return 3;
+    if (maxFee > 0) return 2;
+    return 1;
 }
 
 export function isFarBarangay(brgy) {
-    if (!brgy) return false;
-    if (brgy.customQuote || /custom quote|outer davao/i.test(brgy.name || '')) return true;
-    return [brgy.fee, brgy.deliveryFee, brgy.haulingSurcharge, brgy.mobilizationFee]
-        .some(v => toCount(v) >= FAR_ZONE_FEE);
+    return getBarangayTier(brgy) === 3;
+}
+
+export function isShiftClosed(dateStr, shift, now = new Date(), tier = 1) {
+    const manila = getManilaNow(now);
+    if (!dateStr) return false;
+    if (dateStr < manila.date) return true;
+    if (tier === 3 && shift === 'PM') return true;
+    if (dateStr > manila.date) return false;
+
+    if (shift === 'AM') {
+        return manila.minutes >= AM_CUTOFF_MINUTES;
+    }
+    const pmCutoff = tier === 2 ? PM_CUTOFF_TIER_2 : PM_CUTOFF_TIER_1;
+    return manila.minutes >= pmCutoff;
 }
 
 // Trucks already taken per shift. Legacy entries only have `trucks` (a full-day count).
@@ -114,12 +146,143 @@ export function getFreeTrucks(day = {}, maxTrucks = 4) {
 }
 
 /**
- * Decides how many trucks an order takes in each shift.
- * shift = 'AM' | 'PM' for Supply/Hauling; omit it for a full-day hold (rental hauling add-on).
- * far = true locks both shifts and is only bookable as a Morning dispatch.
- * Returns { ok, am, pm, shift, reason } where reason is 'FULL' or 'CLOSED'.
+ * Multi-Day Auto-Scheduling Engine.
+ * Allocates `count` loads starting on `startDate` at `startShift` ('AM' | 'PM' | 'FULL'),
+ * cascading remaining loads across consecutive shifts and consecutive calendar days up to 60 days ahead.
  */
-export function planTruckAllocation({ day = {}, date = '', count = 1, shift = null, far = false, maxTrucks = 4, now = new Date() }) {
+export function planMultiDayTruckAllocation({
+    availability = {},
+    startDate = '',
+    startShift = 'AM',
+    count = 1,
+    tier = 1,
+    maxTrucks = 4,
+    now = new Date(),
+    maxScanDays = 60
+}) {
+    const units = Math.max(1, parseInt(count, 10) || 1);
+    const effectiveTier = Number(tier) || 1;
+    const isFullDayHold = effectiveTier === 3 || !startShift || startShift === 'FULL';
+    const initialShift = effectiveTier === 3 ? 'AM' : (startShift === 'PM' ? 'PM' : 'AM');
+
+    if (!startDate) {
+        return {
+            ok: false,
+            schedule: [],
+            startDate: '',
+            endDate: '',
+            totalDays: 0,
+            shift: initialShift,
+            shiftLoads: { am: 0, pm: 0 },
+            reason: 'NO_DATE'
+        };
+    }
+
+    const manilaToday = getManilaNow(now).date;
+    if (startDate < manilaToday) {
+        return {
+            ok: false,
+            schedule: [],
+            startDate,
+            endDate: startDate,
+            totalDays: 0,
+            shift: initialShift,
+            shiftLoads: { am: 0, pm: 0 },
+            reason: 'CLOSED'
+        };
+    }
+
+    let remaining = units;
+    const schedule = [];
+    let firstSlotClosed = false;
+
+    for (let offset = 0; offset < maxScanDays && remaining > 0; offset++) {
+        const date = addDaysToDateStr(startDate, offset);
+        const day = availability[date] || {};
+        const free = getFreeTrucks(day, maxTrucks);
+
+        if (isFullDayHold) {
+            if (effectiveTier === 3 && isShiftClosed(date, 'AM', now, 3)) {
+                if (offset === 0) firstSlotClosed = true;
+                continue;
+            }
+            const cap = Math.min(free.am, free.pm);
+            if (cap > 0) {
+                const take = Math.min(remaining, cap);
+                schedule.push({ date, am: take, pm: take });
+                remaining -= take;
+            }
+            continue;
+        }
+
+        const shiftsForDay = offset === 0 && initialShift === 'PM' ? ['PM'] : ['AM', 'PM'];
+        let dayAm = 0;
+        let dayPm = 0;
+
+        for (const s of shiftsForDay) {
+            if (remaining <= 0) break;
+            if (isShiftClosed(date, s, now, effectiveTier)) {
+                if (offset === 0 && s === initialShift) firstSlotClosed = true;
+                continue;
+            }
+            const cap = s === 'AM' ? free.am : free.pm;
+            if (cap > 0) {
+                const take = Math.min(remaining, cap);
+                if (s === 'AM') dayAm += take;
+                else dayPm += take;
+                remaining -= take;
+            }
+        }
+
+        if (dayAm > 0 || dayPm > 0) {
+            schedule.push({ date, am: dayAm, pm: dayPm });
+        }
+    }
+
+    if (remaining > 0 || schedule.length === 0) {
+        return {
+            ok: false,
+            schedule: [],
+            startDate,
+            endDate: startDate,
+            totalDays: 0,
+            shift: initialShift,
+            shiftLoads: { am: 0, pm: 0 },
+            reason: firstSlotClosed ? 'CLOSED' : 'FULL'
+        };
+    }
+
+    const actualStart = schedule[0].date;
+    const actualEnd = schedule[schedule.length - 1].date;
+    const firstSlice = schedule[0];
+    let shiftCode = 'AM';
+    if (isFullDayHold) {
+        shiftCode = 'FULL';
+    } else if (schedule.length > 1) {
+        shiftCode = 'MULTI';
+    } else if (firstSlice.am > 0 && firstSlice.pm > 0) {
+        shiftCode = 'AM+PM';
+    } else if (firstSlice.pm > 0) {
+        shiftCode = 'PM';
+    }
+
+    return {
+        ok: true,
+        schedule,
+        startDate: actualStart,
+        endDate: actualEnd,
+        totalDays: schedule.length,
+        shift: shiftCode,
+        shiftLoads: { am: firstSlice.am, pm: firstSlice.pm },
+        reason: ''
+    };
+}
+
+/**
+ * Single-day truck allocation helper (preserved for compatibility & single-day checks).
+ */
+export function planTruckAllocation({ day = {}, date = '', count = 1, shift = null, far = false, tier = null, maxTrucks = 4, now = new Date() }) {
+    const effectiveTier = tier !== null ? Number(tier) : (far ? 3 : 1);
     const units = Math.max(1, parseInt(count, 10) || 1);
     const free = getFreeTrucks(day, maxTrucks);
     const fail = (reason, failedShift) => ({ ok: false, am: 0, pm: 0, shift: failedShift, reason });
@@ -127,7 +290,7 @@ export function planTruckAllocation({ day = {}, date = '', count = 1, shift = nu
         ok: true,
         am,
         pm,
-        shift: far || !shift ? 'FULL' : am && pm ? 'AM+PM' : am ? 'AM' : 'PM',
+        shift: effectiveTier === 3 || !shift ? 'FULL' : am && pm ? 'AM+PM' : am ? 'AM' : 'PM',
         reason: ''
     });
 
@@ -135,25 +298,30 @@ export function planTruckAllocation({ day = {}, date = '', count = 1, shift = nu
         return units <= Math.min(free.am, free.pm) ? done(units, units) : fail('FULL', 'FULL');
     }
 
-    const wanted = far ? 'AM' : shift;
-    if (isShiftClosed(date, wanted, now)) return fail('CLOSED', wanted);
+    const wanted = effectiveTier === 3 ? 'AM' : shift;
+    if (isShiftClosed(date, wanted, now, effectiveTier)) return fail('CLOSED', wanted);
 
-    if (far) {
+    if (effectiveTier === 3) {
         return units <= Math.min(free.am, free.pm) ? done(units, units) : fail('FULL', 'AM');
     }
     if (wanted === 'PM') {
         return units <= free.pm ? done(0, units) : fail('FULL', 'PM');
     }
 
-    // Morning: overflow loads roll into the Afternoon.
     const am = Math.min(units, free.am);
     const pm = units - am;
-    const openPm = isShiftClosed(date, 'PM', now) ? 0 : free.pm;
+    const openPm = isShiftClosed(date, 'PM', now, effectiveTier) ? 0 : free.pm;
     return am > 0 && pm <= openPm ? done(am, pm) : fail('FULL', 'AM');
 }
 
 // Trucks an existing order holds in each shift. Orders without shiftLoads were full-day bookings.
 export function getOrderShiftLoads(order) {
+    if (Array.isArray(order?.schedule) && order.schedule.length > 0) {
+        return {
+            am: toCount(order.schedule[0].am),
+            pm: toCount(order.schedule[0].pm)
+        };
+    }
     if (order?.shiftLoads) {
         return { am: toCount(order.shiftLoads.am), pm: toCount(order.shiftLoads.pm) };
     }
@@ -164,6 +332,9 @@ export function getOrderShiftLoads(order) {
 // Badge text for admin rows and tickets.
 export function getOrderShiftLabel(order) {
     if (order?.type === 'rental' || !order?.shift || order.shift === 'FULL') return 'Full Day';
+    if (Array.isArray(order?.schedule) && order.schedule.length > 1) {
+        return `${order.schedule.length}-Day Plan`;
+    }
     if (order.shift === 'AM+PM') {
         const loads = getOrderShiftLoads(order);
         return `AM ×${loads.am} + PM ×${loads.pm}`;
@@ -172,30 +343,45 @@ export function getOrderShiftLabel(order) {
 }
 
 function getOrderSlotRequests(order) {
-    if (!order || !['pending', 'confirmed'].includes(order.status) || !order.details?.date) {
+    if (!order || !['pending', 'confirmed'].includes(order.status)) {
         return [];
     }
-    const start = order.details.date;
+    const start = order.startDate || order.details?.date;
+    if (!start) return [];
+
     const slots = [];
-    const addTruck = () => {
-        const loads = getOrderShiftLoads(order);
-        slots.push({ date: start, resource: 'truck', am: loads.am, pm: loads.pm });
+    const addTruckSlots = () => {
+        if (Array.isArray(order.schedule) && order.schedule.length > 0) {
+            order.schedule.forEach(slice => {
+                if (slice?.date) {
+                    slots.push({
+                        date: slice.date,
+                        resource: 'truck',
+                        am: toCount(slice.am),
+                        pm: toCount(slice.pm)
+                    });
+                }
+            });
+        } else {
+            const loads = getOrderShiftLoads(order);
+            slots.push({ date: start, resource: 'truck', am: loads.am, pm: loads.pm });
+        }
     };
 
     if (order.type === 'supply') {
-        addTruck();
+        addTruckSlots();
     } else if (order.type === 'hauling') {
-        addTruck();
-        if (order.details.hasBackhoe) {
+        addTruckSlots();
+        if (order.details?.hasBackhoe) {
             slots.push({ date: start, resource: 'backhoe', count: 1 });
         }
     } else if (order.type === 'rental') {
-        const days = Math.max(1, parseInt(order.details.days || 1, 10));
+        const days = Math.max(1, parseInt(order.details?.days || 1, 10));
         for (let i = 0; i < days; i++) {
             slots.push({ date: addDaysToDateStr(start, i), resource: 'backhoe', count: 1 });
         }
-        if (order.details.hasHaul) {
-            addTruck();
+        if (order.details?.hasHaul) {
+            addTruckSlots();
         }
     }
     return slots;
@@ -241,45 +427,79 @@ function setTruckUsage(day, am, pm) {
     day.trucks = Math.max(am, pm);
 }
 
+function schedulesMatch(a, b) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+        if (a[i].date !== b[i].date) return false;
+        if (toCount(a[i].am) !== toCount(b[i].am)) return false;
+        if (toCount(a[i].pm) !== toCount(b[i].pm)) return false;
+    }
+    return true;
+}
+
 // Checks every requested slot against fresh data, then returns the day entries to write.
 function planReservation(currentAvail, orderData, slotRequests, fleetLimits) {
     const dateUpdates = {};
     let orderFields = {};
 
     for (const req of slotRequests) {
-        const day = dateUpdates[req.date] || { ...(currentAvail[req.date] || {}) };
-
         if (req.resource === 'backhoe') {
+            const day = dateUpdates[req.date] || { ...(currentAvail[req.date] || {}) };
             const used = toCount(day.backhoes);
             if (day.fullBlockBackhoe || used + req.count > fleetLimits.backhoes) {
                 throw new Error(`SLOT_UNAVAILABLE:backhoe:${req.date}`);
             }
             day.backhoes = used + req.count;
+            dateUpdates[req.date] = day;
         } else {
-            const plan = planTruckAllocation({
-                day,
-                date: req.date,
+            const workingAvail = { ...currentAvail, ...dateUpdates };
+            const reqTier = req.tier !== undefined ? Number(req.tier) : (req.far ? 3 : 1);
+            const plan = planMultiDayTruckAllocation({
+                availability: workingAvail,
+                startDate: req.date,
+                startShift: req.shift || 'FULL',
                 count: req.count,
-                shift: req.shift || null,
-                far: Boolean(req.far),
+                tier: reqTier,
                 maxTrucks: fleetLimits.trucks
             });
+
             if (!plan.ok) {
                 throw new Error(plan.reason === 'CLOSED'
                     ? `SHIFT_CLOSED:${plan.shift}:${req.date}`
                     : `SLOT_UNAVAILABLE:truck:${req.date}`);
             }
-            const used = getShiftUsage(day);
-            setTruckUsage(day, used.am + plan.am, used.pm + plan.pm);
+
+            // Safeguard 2: Never silently shift dates if another customer grabbed a slot during checkout
+            if (Array.isArray(orderData.schedule) && orderData.schedule.length > 0) {
+                if (!schedulesMatch(orderData.schedule, plan.schedule)) {
+                    throw new Error('SCHEDULE_SHIFTED');
+                }
+            }
+
+            let peakUnits = 1;
+            for (const slice of plan.schedule) {
+                const day = dateUpdates[slice.date] || { ...(currentAvail[slice.date] || {}) };
+                const used = getShiftUsage(day);
+                setTruckUsage(day, used.am + slice.am, used.pm + slice.pm);
+                dateUpdates[slice.date] = day;
+                peakUnits = Math.max(peakUnits, slice.am, slice.pm);
+            }
+
             orderFields = {
+                schedule: plan.schedule,
+                startDate: plan.startDate,
+                endDate: plan.endDate,
                 shift: plan.shift,
                 requestedShift: req.shift || null,
-                farZone: Boolean(req.far),
-                shiftLoads: { am: plan.am, pm: plan.pm },
-                truckUnits: Math.max(plan.am, plan.pm)
+                tier: reqTier,
+                farZone: reqTier === 3,
+                shiftLoads: plan.shiftLoads,
+                truckUnits: peakUnits
             };
+            if (orderData.details) {
+                orderData.details.date = plan.startDate;
+            }
         }
-        dateUpdates[req.date] = day;
     }
 
     // Written onto the caller's object so the ticket shows the allocation actually reserved.
@@ -291,15 +511,51 @@ function planReservation(currentAvail, orderData, slotRequests, fleetLimits) {
 function replanEditedOrder(currentAvail, existingOrder, updatedOrder, newQty, maxTrucks) {
     if (existingOrder.type === 'rental') return {};
 
+    const oldDate = existingOrder.startDate || existingOrder.details?.date;
     const unchanged = newQty === Number(existingOrder.details?.qty)
-        && updatedOrder.details.date === existingOrder.details?.date;
+        && updatedOrder.details.date === oldDate;
     if (unchanged) return {};
 
     const units = Math.min(newQty, maxTrucks);
-    if (!existingOrder.shiftLoads) return { truckUnits: units };
+    const targetDate = updatedOrder.details.date;
+    const tier = Number(existingOrder.tier) || (existingOrder.farZone || existingOrder.shift === 'FULL' ? 3 : 1);
 
-    if (existingOrder.shift === 'FULL') {
-        return { truckUnits: units, shiftLoads: { am: units, pm: units } };
+    if (!existingOrder.shiftLoads && !existingOrder.schedule) {
+        return { truckUnits: units, startDate: targetDate, endDate: targetDate };
+    }
+
+    if (tier === 3 || existingOrder.shift === 'FULL') {
+        const released = {
+            ...currentAvail,
+            ...buildUpdatedAvailabilityDates(currentAvail, getOrderSlotRequests(existingOrder), [])
+        };
+        const plan = planMultiDayTruckAllocation({
+            availability: released,
+            startDate: targetDate,
+            startShift: 'AM',
+            count: newQty,
+            tier: 3,
+            maxTrucks,
+            now: new Date(0)
+        });
+        if (plan.ok) {
+            return {
+                schedule: plan.schedule,
+                startDate: plan.startDate,
+                endDate: plan.endDate,
+                shift: plan.shift,
+                shiftLoads: plan.shiftLoads,
+                truckUnits: Math.min(newQty, maxTrucks)
+            };
+        }
+        return {
+            schedule: [{ date: targetDate, am: units, pm: units }],
+            startDate: targetDate,
+            endDate: targetDate,
+            shift: 'FULL',
+            shiftLoads: { am: units, pm: units },
+            truckUnits: units
+        };
     }
 
     // Free the order's own trucks before looking for room.
@@ -307,11 +563,37 @@ function replanEditedOrder(currentAvail, existingOrder, updatedOrder, newQty, ma
         ...currentAvail,
         ...buildUpdatedAvailabilityDates(currentAvail, getOrderSlotRequests(existingOrder), [])
     };
-    const free = getFreeTrucks(released[updatedOrder.details.date] || {}, maxTrucks);
+    const plan = planMultiDayTruckAllocation({
+        availability: released,
+        startDate: targetDate,
+        startShift: existingOrder.requestedShift || 'AM',
+        count: newQty,
+        tier,
+        maxTrucks,
+        now: new Date(0)
+    });
+
+    if (plan.ok) {
+        const peakUnits = plan.schedule.reduce((m, s) => Math.max(m, s.am, s.pm), 1);
+        return {
+            schedule: plan.schedule,
+            startDate: plan.startDate,
+            endDate: plan.endDate,
+            shift: plan.shift,
+            shiftLoads: plan.shiftLoads,
+            truckUnits: peakUnits
+        };
+    }
+
+    const free = getFreeTrucks(released[targetDate] || {}, maxTrucks);
     const am = existingOrder.requestedShift === 'PM' ? 0 : Math.min(newQty, free.am);
     const pm = Math.min(newQty - am, maxTrucks);
+    const fallbackSchedule = [{ date: targetDate, am, pm }];
 
     return {
+        schedule: fallbackSchedule,
+        startDate: targetDate,
+        endDate: targetDate,
         shift: am && pm ? 'AM+PM' : am ? 'AM' : 'PM',
         shiftLoads: { am, pm },
         truckUnits: Math.max(am, pm)
@@ -465,6 +747,12 @@ export const DbService = {
                 const oldSlots = getOrderSlotRequests(orders[idx]);
                 if (orders[idx].type === 'rental') {
                     orders[idx].details.days = newQty;
+                    const rentalStart = newDate || orders[idx].startDate || orders[idx].details.date;
+                    if (rentalStart) {
+                        const finalDays = Math.max(1, parseInt(newQty, 10) || 1);
+                        orders[idx].startDate = rentalStart;
+                        orders[idx].endDate = addDaysToDateStr(rentalStart, finalDays - 1);
+                    }
                 } else {
                     const before = { ...orders[idx], details: { ...orders[idx].details } };
                     const target = { details: { ...before.details, date: newDate || before.details.date } };
@@ -515,10 +803,6 @@ export const DbService = {
             const allocation = replanEditedOrder(currentAvail, existingOrder, updatedOrder, newQty, maxTrucks);
             Object.assign(updatedOrder, allocation);
 
-            const oldSlots = getOrderSlotRequests(existingOrder);
-            const newSlots = getOrderSlotRequests(updatedOrder);
-            const dateUpdates = buildUpdatedAvailabilityDates(currentAvail, oldSlots, newSlots);
-
             const bookingUpdates = {
                 [`details.${qtyField}`]: newQty,
                 "details.total": newTotal,
@@ -526,7 +810,31 @@ export const DbService = {
                 ...allocation
             };
             if (newMaterial !== null) bookingUpdates["details.material"] = newMaterial;
-            if (newDate) bookingUpdates["details.date"] = newDate;
+            if (newDate) {
+                bookingUpdates["details.date"] = newDate;
+                if (!allocation.startDate) {
+                    updatedOrder.startDate = newDate;
+                    bookingUpdates.startDate = newDate;
+                }
+                if (!allocation.endDate) {
+                    updatedOrder.endDate = newDate;
+                    bookingUpdates.endDate = newDate;
+                }
+            }
+            if (isRental) {
+                const rentalStart = newDate || existingOrder.startDate || existingOrder.details?.date;
+                if (rentalStart) {
+                    const finalDays = Math.max(1, parseInt(newQty, 10) || 1);
+                    updatedOrder.startDate = rentalStart;
+                    updatedOrder.endDate = addDaysToDateStr(rentalStart, finalDays - 1);
+                    bookingUpdates.startDate = updatedOrder.startDate;
+                    bookingUpdates.endDate = updatedOrder.endDate;
+                }
+            }
+
+            const oldSlots = getOrderSlotRequests(existingOrder);
+            const newSlots = getOrderSlotRequests(updatedOrder);
+            const dateUpdates = buildUpdatedAvailabilityDates(currentAvail, oldSlots, newSlots);
 
             tx.update(bookingRef, bookingUpdates);
             if (Object.keys(dateUpdates).length > 0) {
@@ -539,17 +847,49 @@ export const DbService = {
             callback(JSON.parse(localStorage.getItem('gbc_orders') || '[]'));
             return () => {};
         }
-        const q = query(collection(db, "bookings"), orderBy("createdAt", "desc"), limit(maxResults));
-        return onSnapshot(
-            q,
+
+        const recentMap = new Map();
+        const activeMap = new Map();
+
+        const emitMerged = () => {
+            const merged = new Map([...recentMap, ...activeMap]);
+            const list = Array.from(merged.values()).sort((a, b) => {
+                const ta = a.createdAt?.toMillis ? a.createdAt.toMillis() : new Date(a.createdAt || 0).getTime();
+                const tb = b.createdAt?.toMillis ? b.createdAt.toMillis() : new Date(b.createdAt || 0).getTime();
+                return tb - ta;
+            });
+            callback(list);
+        };
+
+        const recentQuery = query(collection(db, "bookings"), orderBy("createdAt", "desc"), limit(maxResults));
+        const activeQuery = query(collection(db, "bookings"), where("status", "in", ["pending", "confirmed"]));
+
+        const unsubRecent = onSnapshot(
+            recentQuery,
             (snapshot) => {
-                const orders = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
-                callback(orders);
+                recentMap.clear();
+                snapshot.docs.forEach(d => recentMap.set(d.id, { id: d.id, ...d.data() }));
+                emitMerged();
             },
             (err) => {
                 if (onError) onError(err);
             }
         );
+
+        const unsubActive = onSnapshot(
+            activeQuery,
+            (snapshot) => {
+                activeMap.clear();
+                snapshot.docs.forEach(d => activeMap.set(d.id, { id: d.id, ...d.data() }));
+                emitMerged();
+            },
+            () => {}
+        );
+
+        return () => {
+            unsubRecent();
+            unsubActive();
+        };
     },
     async getAvailability() {
         if (DEMO_MODE) {

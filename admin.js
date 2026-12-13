@@ -73,6 +73,40 @@ function formatReadableDate(isoDate) {
     });
 }
 
+function formatShortDate(isoDate) {
+    if (!isoDate) return '—';
+    const [y, m, d] = String(isoDate).split('-').map(Number);
+    if (!y || !m || !d) return isoDate;
+    return new Date(y, m - 1, d).toLocaleDateString('en-PH', {
+        month: 'short',
+        day: 'numeric'
+    });
+}
+
+function formatOrderDateSpan(order) {
+    const start = order.startDate || order.preferredDate;
+    const end = order.endDate || start;
+    if (!start) return '—';
+    if (!end || end === start) return formatReadableDate(start);
+    return `${formatReadableDate(start)} – ${formatReadableDate(end)}`;
+}
+
+function formatOrderScheduleSummary(order) {
+    if (!Array.isArray(order.schedule) || order.schedule.length <= 1) return '';
+    const isTier3 = Number(order.tier) === 3 || Boolean(order.farZone);
+    return order.schedule.map(slice => {
+        const dayLabel = formatShortDate(slice.date);
+        if (isTier3) {
+            const loads = Number(slice.am || 0);
+            return `${dayLabel}: ${loads} ${loads === 1 ? 'load' : 'loads'} (Full Day)`;
+        }
+        const parts = [];
+        if (slice.am > 0) parts.push(`AM ×${slice.am}`);
+        if (slice.pm > 0) parts.push(`PM ×${slice.pm}`);
+        return `${dayLabel}: ${parts.join(' + ')}`;
+    }).join(' • ');
+}
+
 function showAdminToast(message, type = 'default') {
     const toast = document.getElementById('admin-toast');
     if (!toast) return;
@@ -142,7 +176,11 @@ function normalizeBooking(raw) {
         type: rawType,
         serviceType: serviceLabel,
         status: raw.status || 'pending',
-        preferredDate: d.date || raw.preferredDate || '',
+        startDate: raw.startDate || d.date || raw.preferredDate || '',
+        endDate: raw.endDate || raw.startDate || d.date || raw.preferredDate || '',
+        preferredDate: raw.startDate || d.date || raw.preferredDate || '',
+        schedule: Array.isArray(raw.schedule) ? raw.schedule : null,
+        tier: Number(raw.tier) || (raw.farZone ? 3 : 1),
         customerName: c.name || raw.customerName || 'Customer',
         customerPhone: c.phone || raw.customerPhone || '',
         barangay: d.barangay || raw.barangay || '',
@@ -402,9 +440,11 @@ function getFilteredOrders() {
         if (refFilter === 'has-ref' && !hasRef) return false;
         if (refFilter === 'no-ref' && hasRef) return false;
 
-        if (dateFilter === 'today' && o.preferredDate !== today) return false;
-        if (dateFilter === 'tomorrow' && o.preferredDate !== tomorrow) return false;
-        if (dateFilter === 'upcoming' && (!o.preferredDate || o.preferredDate < today)) return false;
+        const start = o.startDate || o.preferredDate;
+        const end = o.endDate || start;
+        if (dateFilter === 'today' && (!start || start > today || end < today)) return false;
+        if (dateFilter === 'tomorrow' && (!start || start > tomorrow || end < tomorrow)) return false;
+        if (dateFilter === 'upcoming' && (!end || end < today)) return false;
 
         if (search) {
             const haystack = [
@@ -448,7 +488,9 @@ function renderKpiSummary() {
             activeOrdersCount++;
             projectedRevenue += o.numericTotal;
             totalActiveLoads += o.qtyOrDays;
-            if (o.preferredDate === today) todayDispatchCount++;
+            const start = o.startDate || o.preferredDate;
+            const end = o.endDate || start;
+            if (start && start <= today && end >= today) todayDispatchCount++;
         } else if (o.status === 'completed') {
             completedRevenue += o.numericTotal;
         }
@@ -627,8 +669,10 @@ function renderOrdersList() {
             : '';
 
         // Rentals and legacy bookings hold the whole day.
-        const shiftLabel = getOrderShiftLabel(o);
+        const isMultiDay = Array.isArray(o.schedule) && o.schedule.length > 1;
+        const shiftLabel = isMultiDay ? `${o.schedule.length}-Day Plan` : getOrderShiftLabel(o);
         const shiftClass = shiftLabel === 'AM' ? 'shift-am' : shiftLabel === 'PM' ? 'shift-pm' : 'shift-full';
+        const multiDaySummary = formatOrderScheduleSummary(o);
 
         return `
             <article class="order-card status-border-${escapeHtml(o.status)}">
@@ -636,7 +680,7 @@ function renderOrdersList() {
                     <div class="order-title-group">
                         <span class="order-ticket-id">${escapeHtml(o.ticketId)}</span>
                         <span class="order-type-pill">${escapeHtml(o.serviceType)}</span>
-                        <span class="order-type-pill">${formatReadableDate(o.preferredDate)}</span>
+                        <span class="order-type-pill">${escapeHtml(formatOrderDateSpan(o))}</span>
                         <span class="order-type-pill shift-pill ${shiftClass}">${escapeHtml(shiftLabel)}</span>
                     </div>
                     <span class="status-badge status-${escapeHtml(o.status)}">${escapeHtml(o.status)}</span>
@@ -656,6 +700,7 @@ function renderOrdersList() {
                     <div>
                         <div class="order-col-label">Scope &amp; Payment</div>
                         ${itemsHtml}
+                        ${multiDaySummary ? `<p style="margin-top:4px; font-size:0.8rem; color:#1E3577;"><strong>Schedule:</strong> ${escapeHtml(multiDaySummary)}</p>` : ''}
                         ${o.type === 'supply' && o.materialSummary ? `<p style="margin-top:4px; font-size:0.8rem; color:var(--text-muted);"><strong>Summary:</strong> ${escapeHtml(o.materialSummary)}</p>` : ''}
                         <p style="margin-top:6px;"><strong>Total Estimate:</strong> <span style="color:var(--green-hover); font-weight:800;">${escapeHtml(o.totalEstimate)}</span></p>
                         <p><strong>Payment:</strong> ${escapeHtml(paymentMethodText)} ${o.paymentRef ? `<span class="paid-ref">Ref: ${escapeHtml(o.paymentRef)}</span>` : ''}</p>
@@ -780,7 +825,11 @@ function initEditQuoteForm() {
         }
 
         try {
-            await DbService.updateOrderDetails(orderId, qty, totalStr, matBreakdown, newDate);
+            const fleetLimits = {
+                trucks: Math.max(1, Number(adminState.settings.fleet?.trucks || 4)),
+                backhoes: Math.max(1, Number(adminState.settings.fleet?.backhoes || 2))
+            };
+            await DbService.updateOrderDetails(orderId, qty, totalStr, matBreakdown, newDate, fleetLimits);
             if (DEMO_MODE) {
                 adminState.orders = await DbService.getOrders();
                 adminState.availability = await DbService.getAvailability();
@@ -981,7 +1030,7 @@ window.exportOrdersCsv = function () {
         o.ticketId,
         o.status,
         o.serviceType,
-        o.preferredDate,
+        formatOrderDateSpan(o),
         o.customerName,
         o.customerPhone,
         o.barangay,

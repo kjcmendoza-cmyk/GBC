@@ -1,13 +1,14 @@
-// app.js
 import {
     DEMO_MODE,
     DbService,
     SHIFT_LABELS,
     getManilaNow,
+    getBarangayTier,
     isShiftClosed,
     isFarBarangay,
     getFreeTrucks,
-    planTruckAllocation
+    planTruckAllocation,
+    planMultiDayTruckAllocation
 } from './firebase-config.js';
 import { DefaultData, getAppData } from './davao-data.js';
 
@@ -339,15 +340,20 @@ function initDates() {
 }
 
 // =========================================
-// SHIFT PICKER (SUPPLY & HAULING)
+// 3-TIER SHIFT PICKER & MULTI-DAY SCHEDULER (SUPPLY & HAULING)
 // =========================================
 function getMaxTrucks() {
     return Math.max(1, Number(state.fleet.trucks || 4));
 }
 
+function getZoneTier(brgy) {
+    if (!brgy) return 1;
+    if (getBarangayFee(brgy, 'deliveryFee').isCustom) return 3;
+    return getBarangayTier(brgy);
+}
+
 function isFarZone(brgy) {
-    if (!brgy) return false;
-    return isFarBarangay(brgy) || getBarangayFee(brgy, 'deliveryFee').isCustom;
+    return getZoneTier(brgy) === 3;
 }
 
 function getSelectedShift(prefix) {
@@ -360,21 +366,48 @@ function getShiftContext(prefix) {
     const date = document.getElementById(`${prefix}-date`)?.value || '';
     const day = state.availability[date] || {};
     const maxTrucks = getMaxTrucks();
+    const brgy = findBarangay(summary.brgyName);
+    const tier = getZoneTier(brgy);
     return {
         date,
         day,
         maxTrucks,
         count: Math.max(1, isSupply ? summary.totalLoads : summary.loads),
-        far: isFarZone(findBarangay(summary.brgyName)),
+        tier,
+        far: tier === 3,
         free: getFreeTrucks(day, maxTrucks)
     };
 }
 
-// Finds the earliest open date and shift within the next 30 days so customers never hit a dead end.
+function formatScheduleSlices(schedule = [], tier = 1) {
+    if (!Array.isArray(schedule) || schedule.length === 0) return '';
+    return schedule.map(slice => {
+        const dayStr = formatFriendlyDayLabel(slice.date);
+        if (tier === 3) {
+            const loads = Number(slice.am || 0);
+            return `${dayStr}: ${loads} ${loads === 1 ? 'load' : 'loads'} (Full Day)`;
+        }
+        const parts = [];
+        if (slice.am > 0) parts.push(`AM ×${slice.am}`);
+        if (slice.pm > 0) parts.push(`PM ×${slice.pm}`);
+        return `${dayStr}: ${parts.join(' + ')}`;
+    }).join(' • ');
+}
+
+function formatOrderDateRange(order) {
+    if (!order) return '—';
+    const start = order.startDate || order.preferredDate || order.details?.date;
+    const end = order.endDate || start;
+    if (!start) return '—';
+    if (!end || end === start) return formatReadableDate(start);
+    return `${formatReadableDate(start)} – ${formatReadableDate(end)}`;
+}
+
+// Finds the earliest open date and shift within the next 30 days using multi-day allocation.
 function findNextAvailableSlot(ctx, preferredShift = 'AM') {
     const today = getTodayISO();
     const startDate = ctx.date && ctx.date > today ? ctx.date : today;
-    const shiftOrder = ctx.far
+    const shiftOrder = ctx.tier === 3
         ? ['AM']
         : preferredShift === 'PM'
             ? ['PM', 'AM']
@@ -383,15 +416,21 @@ function findNextAvailableSlot(ctx, preferredShift = 'AM') {
     for (let offset = 0; offset <= 30; offset++) {
         const candidateDate = addDaysISO(startDate, offset);
         const day = state.availability[candidateDate] || {};
+        const free = getFreeTrucks(day, ctx.maxTrucks);
 
         for (const candidateShift of shiftOrder) {
             if (candidateDate === ctx.date && candidateShift === preferredShift) continue;
-            const plan = planTruckAllocation({
-                day,
-                date: candidateDate,
+            const firstCap = ctx.tier === 3
+                ? Math.min(free.am, free.pm)
+                : free[candidateShift.toLowerCase()];
+            if (firstCap <= 0) continue;
+
+            const plan = planMultiDayTruckAllocation({
+                availability: state.availability,
+                startDate: candidateDate,
+                startShift: candidateShift,
                 count: ctx.count,
-                shift: candidateShift,
-                far: ctx.far,
+                tier: ctx.tier,
                 maxTrucks: ctx.maxTrucks
             });
             if (plan.ok) {
@@ -422,27 +461,30 @@ function findNextAvailableRentalDate(startDate, days, options = {}) {
 function formatNextSlotButtonLabel(nextSlot, isFar) {
     if (!nextSlot) return '';
     const dayLabel = formatFriendlyDayLabel(nextSlot.date);
-    if (isFar) return `Switch to ${dayLabel} • Morning (Full Day)`;
-    if (nextSlot.plan?.shift === 'AM+PM') return `Switch to ${dayLabel} • Morning + Afternoon`;
+    const multiTag = nextSlot.plan?.totalDays > 1 ? ` (${nextSlot.plan.totalDays}-Day Plan)` : '';
+    if (isFar) return `Switch to ${dayLabel} • Morning${multiTag || ' (Full Day)'}`;
+    if (nextSlot.plan?.shift === 'AM+PM' && !multiTag) return `Switch to ${dayLabel} • Morning + Afternoon`;
     const shiftShort = nextSlot.shift === 'PM' ? 'Afternoon' : 'Morning';
-    return `Switch to ${dayLabel} • ${shiftShort}`;
+    return `Switch to ${dayLabel} • ${shiftShort}${multiTag}`;
 }
 
 // Text for the small slot counter and whether that shift can be picked at all.
 function describeShift(shift, ctx) {
-    if (ctx.far && shift === 'PM') return { open: false, text: 'Not for far areas' };
+    if (ctx.tier === 3 && shift === 'PM') return { open: false, text: 'Not for upland/remote areas' };
     if (!ctx.date) return { open: true, text: 'Pick a date to see trucks' };
-    if (isShiftClosed(ctx.date, shift)) {
-        return { open: false, text: ctx.date < getTodayISO() ? 'Date has passed' : 'Closed for today' };
+    if (isShiftClosed(ctx.date, shift, new Date(), ctx.tier)) {
+        if (ctx.date < getTodayISO()) return { open: false, text: 'Date has passed' };
+        if (ctx.tier === 2 && shift === 'PM') return { open: false, text: 'Closed at 2:00 PM' };
+        return { open: false, text: 'Closed for today' };
     }
-    const left = ctx.far ? Math.min(ctx.free.am, ctx.free.pm) : ctx.free[shift.toLowerCase()];
+    const left = ctx.tier === 3 ? Math.min(ctx.free.am, ctx.free.pm) : ctx.free[shift.toLowerCase()];
     if (left <= 0) return { open: false, text: 'Fully booked' };
-    return { open: true, text: `${left} of ${ctx.maxTrucks} trucks left${ctx.far ? ' (full day)' : ''}` };
+    return { open: true, text: `${left} of ${ctx.maxTrucks} trucks left${ctx.tier === 3 ? ' (full day)' : ''}` };
 }
 
 function getShiftNote(shift, ctx) {
-    const farNote = 'Far area: Morning dispatch only, and your truck is reserved for the whole day.';
-    if (!ctx.date) return { text: ctx.far ? farNote : '', isWarning: false, nextSlot: null };
+    const tier3Note = 'Upland / remote area: Morning dispatch only, and your truck is reserved for the whole day.';
+    if (!ctx.date) return { text: ctx.tier === 3 ? tier3Note : '', isWarning: false, nextSlot: null };
 
     const today = getTodayISO();
     const warn = (text, preferred = shift || 'AM') => ({
@@ -457,35 +499,56 @@ function getShiftNote(shift, ctx) {
     }
 
     if (!shift) {
-        if (ctx.date === today && isShiftClosed(today, 'PM')) {
-            return warn('Same-day dispatch closed at 3:00 PM.', 'AM');
+        if (ctx.date === today && ctx.tier === 3 && isShiftClosed(today, 'AM', new Date(), 3)) {
+            return warn('Same-day dispatch to upland/remote areas closed at 11:30 AM.', 'AM');
         }
-        if (ctx.date === today && ctx.far && isShiftClosed(today, 'AM')) {
-            return warn('Same-day dispatch to far areas closed at 11:30 AM.', 'AM');
+        if (ctx.date === today && isShiftClosed(today, 'PM', new Date(), ctx.tier)) {
+            const cutoffLabel = ctx.tier === 2 ? '2:00 PM' : '3:00 PM';
+            return warn(`Same-day dispatch closed at ${cutoffLabel}.`, 'AM');
         }
         return warn(`No trucks available on ${formatReadableDate(ctx.date)}${blockNote}.`, 'AM');
     }
 
-    const plan = planTruckAllocation({ ...ctx, shift });
+    const plan = planMultiDayTruckAllocation({
+        availability: state.availability,
+        startDate: ctx.date,
+        startShift: shift,
+        count: ctx.count,
+        tier: ctx.tier,
+        maxTrucks: ctx.maxTrucks
+    });
+
     if (!plan.ok) {
-        const left = ctx.far ? Math.min(ctx.free.am, ctx.free.pm) : ctx.free[shift.toLowerCase()];
-        const when = ctx.far ? 'for a full-day far trip' : shift === 'AM' ? 'in the Morning' : 'in the Afternoon';
+        const left = ctx.tier === 3 ? Math.min(ctx.free.am, ctx.free.pm) : ctx.free[shift.toLowerCase()];
+        const when = ctx.tier === 3 ? 'for a full-day trip' : shift === 'AM' ? 'in the Morning' : 'in the Afternoon';
         return warn(
-            `Not enough trucks: you need ${ctx.count} but only ${left} ${left === 1 ? 'is' : 'are'} free ${when}.`,
+            `Not enough trucks: you need ${ctx.count} loads, with ${left} ${left === 1 ? 'truck' : 'trucks'} free ${when}.`,
             shift
         );
     }
-    if (plan.am && plan.pm && !ctx.far) {
+
+    if (plan.schedule.length > 1) {
+        const breakdown = formatScheduleSlices(plan.schedule, ctx.tier);
         return {
-            text: `Split schedule: ${plan.am} ${plan.am === 1 ? 'load' : 'loads'} in the Morning and ${plan.pm} in the Afternoon.`,
+            text: `Multi-day schedule (${plan.totalDays} days): ${breakdown}.`,
             isWarning: true,
             nextSlot: null
         };
     }
-    if (ctx.far) return { text: farNote, isWarning: false, nextSlot: null };
-    if (ctx.date === today && shift === 'PM' && isShiftClosed(today, 'AM')) {
+
+    if (plan.shiftLoads.am > 0 && plan.shiftLoads.pm > 0 && ctx.tier !== 3) {
         return {
-            text: 'Morning dispatch closed at 11:30 AM. Afternoon is still open today.',
+            text: `Split schedule: ${plan.shiftLoads.am} ${plan.shiftLoads.am === 1 ? 'load' : 'loads'} in the Morning and ${plan.shiftLoads.pm} in the Afternoon.`,
+            isWarning: true,
+            nextSlot: null
+        };
+    }
+
+    if (ctx.tier === 3) return { text: tier3Note, isWarning: false, nextSlot: null };
+    if (ctx.date === today && shift === 'PM' && isShiftClosed(today, 'AM', new Date(), ctx.tier)) {
+        const pmNote = ctx.tier === 2 ? ' (2:00 PM cutoff for outer urban areas)' : '';
+        return {
+            text: `Morning dispatch closed at 11:30 AM. Afternoon is still open today${pmNote}.`,
             isWarning: false,
             nextSlot: null
         };
@@ -619,7 +682,11 @@ function initShiftPickers() {
 // Shift wording used on the checkout window, ticket, PNG and chat message.
 function formatShiftText(order) {
     if (!order || order.type === 'rental' || !order.shift) return '';
-    if (order.farZone) return `${SHIFT_LABELS.AM} (truck held all day)`;
+    const tier = Number(order.tier) || (order.farZone ? 3 : 1);
+    if (Array.isArray(order.schedule) && order.schedule.length > 1) {
+        return formatScheduleSlices(order.schedule, tier);
+    }
+    if (tier === 3 || order.farZone) return `${SHIFT_LABELS.AM} (truck held all day)`;
     if (order.shift === 'AM+PM') {
         const loads = order.shiftLoads || { am: 0, pm: 0 };
         return `Morning ×${loads.am} (8 AM – 12 PM) + Afternoon ×${loads.pm} (1 – 5 PM)`;
@@ -632,12 +699,14 @@ function buildSlotRequestsForService(serviceType, dateStr, qtyOrDays, options = 
     const slots = [];
 
     if (serviceType === 'supply' || serviceType === 'hauling') {
+        const tier = options.tier !== undefined ? Number(options.tier) : (options.far ? 3 : 1);
         slots.push({
             date: dateStr,
             resource: 'truck',
             count: Math.max(1, qtyOrDays),
             shift: options.shift || state.shiftChoice[serviceType],
-            far: Boolean(options.far)
+            tier,
+            far: tier === 3
         });
         if (serviceType === 'hauling' && options.includeBackhoe) {
             slots.push({ date: dateStr, resource: 'backhoe', count: 1 });
@@ -649,7 +718,7 @@ function buildSlotRequestsForService(serviceType, dateStr, qtyOrDays, options = 
         }
         if (options.addHauling) {
             const truckUnits = Math.min(Math.max(1, options.haulLoads || 1), maxTrucks);
-            slots.push({ date: dateStr, resource: 'truck', count: truckUnits });
+            slots.push({ date: dateStr, resource: 'truck', count: truckUnits, tier: 1 });
         }
     }
 
@@ -671,12 +740,13 @@ function findSlotConflict(slotRequests) {
                 return { ...req, note };
             }
         } else {
-            const plan = planTruckAllocation({
-                day,
-                date: req.date,
+            const reqTier = req.tier !== undefined ? Number(req.tier) : (req.far ? 3 : 1);
+            const plan = planMultiDayTruckAllocation({
+                availability: state.availability,
+                startDate: req.date,
+                startShift: req.shift || 'FULL',
                 count: req.count,
-                shift: req.shift || null,
-                far: Boolean(req.far),
+                tier: reqTier,
                 maxTrucks
             });
             if (!plan.ok) return { ...req, note };
@@ -699,16 +769,18 @@ function checkDateAvailabilityWarning() {
         dateStr = document.getElementById('supply-date')?.value || '';
         const ctx = getShiftContext('supply');
         qtyOrDays = ctx.count;
-        options = { shift: getSelectedShift('supply'), far: ctx.far };
+        options = { shift: getSelectedShift('supply'), tier: ctx.tier, far: ctx.far };
     } else if (state.activeTab === 'tab-hauling') {
         serviceType = 'hauling';
         dateStr = document.getElementById('hauling-date')?.value || '';
         const haul = getHaulingSummary();
+        const ctx = getShiftContext('hauling');
         qtyOrDays = haul.loads;
         options = {
             includeBackhoe: haul.includeBackhoe,
             shift: getSelectedShift('hauling'),
-            far: getShiftContext('hauling').far
+            tier: ctx.tier,
+            far: ctx.far
         };
     } else {
         serviceType = 'rental';
@@ -1645,6 +1717,7 @@ window.prepareCheckout = function (serviceType) {
         const shiftCtx = getShiftContext('supply');
         const slotRequests = buildSlotRequestsForService('supply', date, sup.totalLoads, {
             shift,
+            tier: shiftCtx.tier,
             far: shiftCtx.far
         });
         if (!shift || findSlotConflict(slotRequests)) {
@@ -1655,7 +1728,15 @@ window.prepareCheckout = function (serviceType) {
             showToast(`${note.text}${nextHint}`, 'error');
             return;
         }
-        const plan = planTruckAllocation({ ...shiftCtx, shift });
+        const plan = planMultiDayTruckAllocation({
+            availability: state.availability,
+            startDate: date,
+            startShift: shift,
+            count: sup.totalLoads,
+            tier: shiftCtx.tier,
+            maxTrucks
+        });
+        const peakUnits = plan.schedule.reduce((m, s) => Math.max(m, s.am, s.pm), 1);
 
         const totalDisplay = sup.feeInfo.isCustom
             ? `${formatPeso(sup.grandTotal)} + Custom Delivery`
@@ -1665,11 +1746,15 @@ window.prepareCheckout = function (serviceType) {
             type: 'supply',
             serviceType: 'Supply',
             barangay: sup.brgyName,
-            preferredDate: date,
+            preferredDate: plan.startDate || date,
+            startDate: plan.startDate || date,
+            endDate: plan.endDate || date,
+            schedule: plan.schedule,
+            tier: shiftCtx.tier,
             qty: sup.totalLoads,
-            truckUnits: Math.min(sup.totalLoads, maxTrucks),
+            truckUnits: peakUnits,
             shift: plan.shift,
-            shiftLoads: { am: plan.am, pm: plan.pm },
+            shiftLoads: plan.shiftLoads,
             farZone: shiftCtx.far,
             materialSummary: sup.lineItems.map(i => i.label).join(', '),
             items: [
@@ -1710,6 +1795,7 @@ window.prepareCheckout = function (serviceType) {
         const slotRequests = buildSlotRequestsForService('hauling', date, haul.loads, {
             includeBackhoe: haul.includeBackhoe,
             shift,
+            tier: shiftCtx.tier,
             far: shiftCtx.far
         });
         const conflict = findSlotConflict(slotRequests);
@@ -1721,7 +1807,15 @@ window.prepareCheckout = function (serviceType) {
             showToast(`${note.text}${nextHint}`, 'error');
             return;
         }
-        const plan = planTruckAllocation({ ...shiftCtx, shift });
+        const plan = planMultiDayTruckAllocation({
+            availability: state.availability,
+            startDate: date,
+            startShift: shift,
+            count: haul.loads,
+            tier: shiftCtx.tier,
+            maxTrucks
+        });
+        const peakUnits = plan.schedule.reduce((m, s) => Math.max(m, s.am, s.pm), 1);
         if (conflict) {
             const label = conflict.resource === 'backhoe' ? 'Komatsu PC30 Backhoe' : 'Dump Truck';
             showToast(`Sorry, our ${label} is unavailable on ${formatReadableDate(conflict.date)}. Please pick another date.`, 'error');
@@ -1757,11 +1851,15 @@ window.prepareCheckout = function (serviceType) {
             type: 'hauling',
             serviceType: 'Hauling',
             barangay: haul.brgyName,
-            preferredDate: date,
+            preferredDate: plan.startDate || date,
+            startDate: plan.startDate || date,
+            endDate: plan.endDate || date,
+            schedule: plan.schedule,
+            tier: shiftCtx.tier,
             qty: haul.loads,
-            truckUnits: Math.min(haul.loads, maxTrucks),
+            truckUnits: peakUnits,
             shift: plan.shift,
-            shiftLoads: { am: plan.am, pm: plan.pm },
+            shiftLoads: plan.shiftLoads,
             farZone: shiftCtx.far,
             wasteType: haul.wasteType,
             includeBackhoe: haul.includeBackhoe,
@@ -1805,6 +1903,7 @@ window.prepareCheckout = function (serviceType) {
             return;
         }
 
+        const endRentalDate = addDaysISO(date, Math.max(0, rent.days - 1));
         const items = [
             {
                 label: `Komatsu PC30 (${rent.jobType} • ${rent.days} ${rent.days === 1 ? 'day' : 'days'})`,
@@ -1831,6 +1930,8 @@ window.prepareCheckout = function (serviceType) {
             serviceType: 'Rental',
             barangay: rent.brgyName,
             preferredDate: date,
+            startDate: date,
+            endDate: endRentalDate,
             days: rent.days,
             truckUnits: rent.addHauling ? Math.min(rent.haulLoads, maxTrucks) : 1,
             jobType: rent.jobType,
@@ -1849,7 +1950,7 @@ window.prepareCheckout = function (serviceType) {
     const brgyPreview = document.getElementById('checkout-schedule-brgy');
     const datePreview = document.getElementById('checkout-schedule-date');
     if (brgyPreview) brgyPreview.textContent = state.pendingCheckout.barangay;
-    if (datePreview) datePreview.textContent = formatReadableDate(state.pendingCheckout.preferredDate);
+    if (datePreview) datePreview.textContent = formatOrderDateRange(state.pendingCheckout);
 
     const shiftText = formatShiftText(state.pendingCheckout);
     const shiftWrap = document.getElementById('checkout-schedule-shift-wrap');
@@ -1902,7 +2003,7 @@ function initCheckoutForm() {
             }
 
             const details = {
-                date: p.preferredDate,
+                date: p.startDate || p.preferredDate,
                 barangay: p.barangay,
                 items: p.items,
                 total: p.totalEstimate,
@@ -1934,6 +2035,10 @@ function initCheckoutForm() {
                 serviceType: p.serviceType,
                 status: 'pending',
                 truckUnits: p.truckUnits,
+                startDate: p.startDate || p.preferredDate,
+                endDate: p.endDate || p.preferredDate,
+                ...(Array.isArray(p.schedule) ? { schedule: p.schedule } : {}),
+                ...(p.tier ? { tier: p.tier } : {}),
                 totalAmount: p.numericTotal,
                 paymentRef: '',
                 driver: '',
@@ -1967,7 +2072,11 @@ function initCheckoutForm() {
         } catch (err) {
             console.error('Order creation failed:', err);
             const msg = String(err?.message || '');
-            if (msg.startsWith('SHIFT_CLOSED:')) {
+            if (msg === 'SCHEDULE_SHIFTED') {
+                window.closeModal('checkout-modal');
+                renderShiftPickers();
+                showToast('Another booking just took one of your scheduled slots. Please review the updated schedule and confirm.', 'error');
+            } else if (msg.startsWith('SHIFT_CLOSED:')) {
                 const closedShift = msg.split(':')[1] === 'PM' ? 'Afternoon' : 'Morning';
                 window.closeModal('checkout-modal');
                 renderShiftPickers();
@@ -2049,8 +2158,8 @@ function renderReceiptModal(ticket) {
                     <strong>${escapeHtml(ticket.serviceType)}</strong>
                 </div>
                 <div>
-                    <small>Preferred Date</small>
-                    <strong>${escapeHtml(formatReadableDate(d.date))}</strong>
+                    <small>${Array.isArray(ticket.schedule) && ticket.schedule.length > 1 ? 'Dispatch Dates' : 'Preferred Date'}</small>
+                    <strong>${escapeHtml(formatOrderDateRange(ticket))}</strong>
                 </div>
                 <div>
                     <small>Barangay</small>
@@ -2146,8 +2255,8 @@ function buildShareMessage(t) {
         `GBC DAVAO DISPATCH TICKET: ${t.ticketId}`,
         `Service: ${t.serviceType}`,
         `Name: ${c.name} (${c.phone})`,
-        `Date: ${formatReadableDate(d.date)}`,
-        ...(formatShiftText(t) ? [`Shift: ${formatShiftText(t)}`] : []),
+        `Date: ${formatOrderDateRange(t)}`,
+        ...(formatShiftText(t) ? [`Schedule: ${formatShiftText(t)}`] : []),
         `Location: ${d.barangay} - ${c.address}`,
         ...(d.pinnedCoords ? [`Map Pin: https://maps.google.com/?q=${d.pinnedCoords.lat},${d.pinnedCoords.lng}`] : []),
         '---',
@@ -2207,7 +2316,7 @@ function downloadQuotePng(t) {
 
     ctx.fillStyle = '#047857';
     ctx.textAlign = 'right';
-    ctx.fillText(`${t.serviceType.toUpperCase()} • ${formatReadableDate(d.date)}`, width - 58, 182);
+    ctx.fillText(`${t.serviceType.toUpperCase()} • ${formatOrderDateRange(t)}`, width - 58, 182);
     ctx.textAlign = 'left';
 
     // Customer Info
