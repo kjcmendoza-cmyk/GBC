@@ -1801,60 +1801,70 @@ function setPinnedLocation(lat, lng, labelText, zoomLevel, options = {}) {
 }
 
 const DAVAO_AREA_COORDS = [
-    { name: 'Waan', lat: 7.1520, lng: 125.5860 },
-    { name: 'Tigatto', lat: 7.1360, lng: 125.5980 },
-    { name: 'Buhangin', lat: 7.1130, lng: 125.6130 },
-    { name: 'Cabantian', lat: 7.1330, lng: 125.6160 },
-    { name: 'Indangan', lat: 7.1630, lng: 125.5950 },
-    { name: 'Mandug', lat: 7.1650, lng: 125.5760 },
-    { name: 'Communual', lat: 7.1430, lng: 125.6290 },
-    { name: 'Sasa', lat: 7.1230, lng: 125.6530 },
-    { name: 'Panacan', lat: 7.1520, lng: 125.6570 },
-    { name: 'Ilang', lat: 7.1750, lng: 125.6510 },
-    { name: 'Tibungco', lat: 7.1920, lng: 125.6450 },
-    { name: 'Bunawan', lat: 7.2350, lng: 125.6420 },
-    { name: 'Lasang', lat: 7.2720, lng: 125.6620 },
-    { name: 'Lanang', lat: 7.0980, lng: 125.6420 },
-    { name: 'Bajadas', lat: 7.0930, lng: 125.6140 },
-    { name: 'Agdao', lat: 7.0820, lng: 125.6260 },
-    { name: 'Poblacion', lat: 7.0660, lng: 125.6090 },
-    { name: 'Maa', lat: 7.0840, lng: 125.5840 },
-    { name: 'Matina', lat: 7.0580, lng: 125.5760 },
-    { name: 'Talomo', lat: 7.0510, lng: 125.5520 },
-    { name: 'Bangkal', lat: 7.0570, lng: 125.5630 },
-    { name: 'Ulas', lat: 7.0640, lng: 125.5340 },
-    { name: 'Catalunan', lat: 7.0860, lng: 125.5360 },
-    { name: 'Mintal', lat: 7.0890, lng: 125.5020 },
-    { name: 'Tugbok', lat: 7.1050, lng: 125.5010 },
-    { name: 'Calinan', lat: 7.1870, lng: 125.4530 },
-    { name: 'Toril', lat: 7.0180, lng: 125.4970 },
-    { name: 'Bago', lat: 7.0430, lng: 125.5230 },
-    { name: 'Dumoy', lat: 7.0320, lng: 125.5240 },
-    { name: 'Lizada', lat: 6.9930, lng: 125.4930 },
-    { name: 'Sirawan', lat: 6.9760, lng: 125.4850 }
+    { name: 'Waan', district: 'Buhangin', lat: 7.1520, lng: 125.5860 },
+    { name: 'Tigatto', district: 'Buhangin', lat: 7.1360, lng: 125.5980 },
+    { name: 'Buhangin', district: 'Buhangin', lat: 7.1130, lng: 125.6130 },
+    { name: 'Cabantian', district: 'Buhangin', lat: 7.1330, lng: 125.6160 },
+    { name: 'Indangan', district: 'Buhangin', lat: 7.1630, lng: 125.5950 },
+    { name: 'Mandug', district: 'Buhangin', lat: 7.1650, lng: 125.5760 },
+    { name: 'Communal', district: 'Buhangin', lat: 7.1430, lng: 125.6290 },
+    { name: 'Sasa', district: 'Buhangin', lat: 7.1230, lng: 125.6530 },
+    { name: 'Panacan', district: 'Bunawan', lat: 7.1520, lng: 125.6570 },
+    { name: 'Ilang', district: 'Bunawan', lat: 7.1750, lng: 125.6510 },
+    { name: 'Tibungco', district: 'Bunawan', lat: 7.1920, lng: 125.6450 },
+    { name: 'Bunawan', district: 'Bunawan', lat: 7.2350, lng: 125.6420 },
+    { name: 'Lasang', district: 'Bunawan', lat: 7.2720, lng: 125.6620 },
+    { name: 'Lanang', district: 'Buhangin', lat: 7.0980, lng: 125.6420 },
+    { name: 'Bajadas', district: 'Poblacion', lat: 7.0930, lng: 125.6140 },
+    { name: 'Agdao', district: 'Agdao', lat: 7.0820, lng: 125.6260 },
+    { name: 'Poblacion', district: 'Poblacion', lat: 7.0660, lng: 125.6090 },
+    { name: 'Maa', district: 'Talomo', lat: 7.0840, lng: 125.5840 },
+    { name: 'Matina', district: 'Talomo', lat: 7.0580, lng: 125.5760 },
+    { name: 'Talomo', district: 'Talomo', lat: 7.0510, lng: 125.5520 },
+    { name: 'Bangkal', district: 'Talomo', lat: 7.0570, lng: 125.5630 },
+    { name: 'Ulas', district: 'Talomo', lat: 7.0640, lng: 125.5340 },
+    { name: 'Catalunan', district: 'Talomo', lat: 7.0860, lng: 125.5360 },
+    { name: 'Mintal', district: 'Tugbok', lat: 7.0890, lng: 125.5020 },
+    { name: 'Tugbok', district: 'Tugbok', lat: 7.1050, lng: 125.5010 },
+    { name: 'Calinan', district: 'Calinan', lat: 7.1870, lng: 125.4530 },
+    { name: 'Toril', district: 'Toril', lat: 7.0180, lng: 125.4970 },
+    { name: 'Bago', district: 'Talomo', lat: 7.0430, lng: 125.5230 },
+    { name: 'Dumoy', district: 'Talomo', lat: 7.0320, lng: 125.5240 },
+    { name: 'Lizada', district: 'Toril', lat: 6.9930, lng: 125.4930 },
+    { name: 'Sirawan', district: 'Toril', lat: 6.9760, lng: 125.4850 }
 ];
+
+function extractLocationTokens(str) {
+    return String(str || '')
+        .split(/[\/,&()\-]+/)
+        .map(part =>
+            part
+                .replace(/\b(district|area|proper|poblacion|flat|upland|hq|free|delivery|custom|quote)\b/gi, '')
+                .trim()
+                .toLowerCase()
+        )
+        .filter(part => part.length >= 3);
+}
+
+function applyBarangaySelection(brgyName) {
+    if (!brgyName) return;
+    document.querySelectorAll('.brgy-select').forEach(sel => {
+        sel.value = brgyName;
+    });
+    recalculateAll();
+}
 
 function matchBarangayFromText(text) {
     if (!text) return false;
     const lower = text.toLowerCase();
+    const barangays = getAllBarangays().filter(b => !b.customQuote);
 
+    // Pass 1: Match specific barangay name (b.name)
     let bestMatch = null;
     let bestLen = 0;
 
-    getAllBarangays().forEach(b => {
-        if (b.customQuote) return;
-        // Keep text inside parentheses too (e.g. "Bunawan District (Panacan / Tibungco)")
-        const tokens = b.name
-            .split(/[\/,&()\-]+/)
-            .map(part =>
-                part
-                    .replace(/\b(district|area|proper|poblacion|flat|upland|hq|free|delivery|custom|quote)\b/gi, '')
-                    .trim()
-                    .toLowerCase()
-            )
-            .filter(part => part.length >= 3);
-
-        tokens.forEach(token => {
+    barangays.forEach(b => {
+        extractLocationTokens(b.name).forEach(token => {
             const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
             const regex = new RegExp(`\\b${escaped}\\b`, 'i');
             if (regex.test(lower) && token.length > bestLen) {
@@ -1865,17 +1875,35 @@ function matchBarangayFromText(text) {
     });
 
     if (bestMatch) {
-        document.querySelectorAll('.brgy-select').forEach(sel => {
-            sel.value = bestMatch.name;
-        });
-        recalculateAll();
+        applyBarangaySelection(bestMatch.name);
         return true;
     }
+
+    // Pass 2: Match district name (b.district) if the specific barangay isn't listed individually
+    let districtMatch = null;
+    let districtLen = 0;
+
+    barangays.forEach(b => {
+        extractLocationTokens(b.district).forEach(token => {
+            const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const regex = new RegExp(`\\b${escaped}\\b`, 'i');
+            if (regex.test(lower) && token.length > districtLen) {
+                districtLen = token.length;
+                districtMatch = b;
+            }
+        });
+    });
+
+    if (districtMatch) {
+        applyBarangaySelection(districtMatch.name);
+        return true;
+    }
+
     return false;
 }
 
 function matchNearestBarangay(lat, lng, forceUpdate = false) {
-    // 1. First find nearest known Davao area by coordinates and match its name to the dropdown
+    // 1. Find nearest known Davao area by coordinates and match its name or district
     let nearestArea = null;
     let nearestAreaDist = Infinity;
     DAVAO_AREA_COORDS.forEach(area => {
@@ -1887,7 +1915,7 @@ function matchNearestBarangay(lat, lng, forceUpdate = false) {
     });
 
     if (nearestArea && nearestAreaDist < 0.15) {
-        if (matchBarangayFromText(nearestArea.name)) return;
+        if (matchBarangayFromText(`${nearestArea.name}, ${nearestArea.district}`)) return;
     }
 
     // 2. Fallback to any barangay objects that carry their own lat/lng
@@ -1905,10 +1933,9 @@ function matchNearestBarangay(lat, lng, forceUpdate = false) {
     });
 
     if (best && bestDist < 0.25) {
-        document.querySelectorAll('.brgy-select').forEach(sel => {
-            if (forceUpdate || !sel.value) sel.value = best.name;
-        });
-        recalculateAll();
+        if (forceUpdate || !document.querySelector('.brgy-select')?.value) {
+            applyBarangaySelection(best.name);
+        }
     }
 }
 
