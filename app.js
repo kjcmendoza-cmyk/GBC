@@ -1,5 +1,14 @@
 // app.js
-import { DEMO_MODE, DbService } from './firebase-config.js';
+import {
+    DEMO_MODE,
+    DbService,
+    SHIFT_LABELS,
+    getManilaNow,
+    isShiftClosed,
+    isFarBarangay,
+    getFreeTrucks,
+    planTruckAllocation
+} from './firebase-config.js';
 import { DefaultData, getAppData } from './davao-data.js';
 
 const state = {
@@ -13,6 +22,7 @@ const state = {
     availability: {},
     pinnedCoords: null,
     pinnedLabel: '',
+    shiftChoice: { supply: 'AM', hauling: 'AM' },
     pendingCheckout: null,
     lastTicket: null,
     selectedPhotos: [],
@@ -47,10 +57,7 @@ function formatPeso(amount) {
 }
 
 function getTodayISO() {
-    const now = new Date();
-    const offset = now.getTimezoneOffset();
-    const local = new Date(now.getTime() - offset * 60000);
-    return local.toISOString().split('T')[0];
+    return getManilaNow().date;
 }
 
 function addDaysISO(isoDate, daysToAdd) {
@@ -157,6 +164,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     initTabs();
     populateBarangaySelects();
     initDates();
+    initShiftPickers();
     renderMaterials();
     initCalculator();
     initSteppersAndInputs();
@@ -203,6 +211,7 @@ async function loadLiveAppData() {
     if (typeof unsubAvailability === 'function') unsubAvailability();
     unsubAvailability = DbService.subscribeAvailability((avail) => {
         state.availability = avail || {};
+        renderShiftPickers();
         checkDateAvailabilityWarning();
     });
 }
@@ -315,23 +324,179 @@ function initDates() {
                     other.value = val;
                 }
             });
+            renderShiftPickers();
             checkDateAvailabilityWarning();
             updateMobileBar();
         });
     });
 }
 
+// =========================================
+// SHIFT PICKER (SUPPLY & HAULING)
+// =========================================
+function getMaxTrucks() {
+    return Math.max(1, Number(state.fleet.trucks || 4));
+}
+
+function isFarZone(brgy) {
+    if (!brgy) return false;
+    return isFarBarangay(brgy) || getBarangayFee(brgy, 'deliveryFee').isCustom;
+}
+
+function getSelectedShift(prefix) {
+    return document.querySelector(`input[name="${prefix}-shift"]:checked`)?.value || '';
+}
+
+function getShiftContext(prefix) {
+    const isSupply = prefix === 'supply';
+    const summary = isSupply ? getSupplySummary() : getHaulingSummary();
+    const date = document.getElementById(`${prefix}-date`)?.value || '';
+    const day = state.availability[date] || {};
+    const maxTrucks = getMaxTrucks();
+    return {
+        date,
+        day,
+        maxTrucks,
+        count: Math.max(1, isSupply ? summary.totalLoads : summary.loads),
+        far: isFarZone(findBarangay(summary.brgyName)),
+        free: getFreeTrucks(day, maxTrucks)
+    };
+}
+
+// Text for the small slot counter and whether that shift can be picked at all.
+function describeShift(shift, ctx) {
+    if (ctx.far && shift === 'PM') return { open: false, text: 'Not for far areas' };
+    if (!ctx.date) return { open: true, text: 'Pick a date to see trucks' };
+    if (isShiftClosed(ctx.date, shift)) {
+        return { open: false, text: ctx.date < getTodayISO() ? 'Date has passed' : 'Closed for today' };
+    }
+    const left = ctx.far ? Math.min(ctx.free.am, ctx.free.pm) : ctx.free[shift.toLowerCase()];
+    if (left <= 0) return { open: false, text: 'Fully booked' };
+    return { open: true, text: `${left} of ${ctx.maxTrucks} trucks left${ctx.far ? ' (full day)' : ''}` };
+}
+
+function getShiftNote(shift, ctx) {
+    const farNote = 'Far area: Morning dispatch only, and your truck is reserved for the whole day.';
+    if (!ctx.date) return { text: ctx.far ? farNote : '', isWarning: false };
+
+    const today = getTodayISO();
+    const warn = text => ({ text, isWarning: true });
+    const blockNote = ctx.day.notes?.truck ? ` (${ctx.day.notes.truck})` : '';
+
+    if (ctx.date < today) return warn('That date has passed. Please pick today or a later date.');
+
+    if (!shift) {
+        if (ctx.date === today && isShiftClosed(today, 'PM')) {
+            return warn('Same-day dispatch closed at 3:00 PM. Please pick tomorrow or a later date.');
+        }
+        if (ctx.date === today && ctx.far && isShiftClosed(today, 'AM')) {
+            return warn('Same-day dispatch to far areas closed at 11:30 AM. Please pick tomorrow or a later date.');
+        }
+        return warn(`No trucks available on ${formatReadableDate(ctx.date)}${blockNote}. Please pick another date.`);
+    }
+
+    const plan = planTruckAllocation({ ...ctx, shift });
+    if (!plan.ok) {
+        const left = ctx.far ? Math.min(ctx.free.am, ctx.free.pm) : ctx.free[shift.toLowerCase()];
+        const when = ctx.far ? 'for a full-day far trip' : shift === 'AM' ? 'in the Morning' : 'in the Afternoon';
+        const hint = !ctx.far && shift === 'PM' && planTruckAllocation({ ...ctx, shift: 'AM' }).ok
+            ? 'Try the Morning shift, reduce loads, or pick another date.'
+            : 'Reduce loads or pick another date.';
+        return warn(`Not enough trucks: you need ${ctx.count} but only ${left} ${left === 1 ? 'is' : 'are'} free ${when}. ${hint}`);
+    }
+    if (plan.am && plan.pm && !ctx.far) {
+        return warn(`Split schedule: ${plan.am} ${plan.am === 1 ? 'load' : 'loads'} in the Morning and ${plan.pm} in the Afternoon.`);
+    }
+    if (ctx.far) return { text: farNote, isWarning: false };
+    if (ctx.date === today && shift === 'PM' && isShiftClosed(today, 'AM')) {
+        return { text: 'Morning dispatch closed at 11:30 AM. Afternoon is still open today.', isWarning: false };
+    }
+    return { text: '', isWarning: false };
+}
+
+function renderShiftPickers() {
+    ['supply', 'hauling'].forEach(prefix => {
+        const picker = document.getElementById(`${prefix}-shift-picker`);
+        if (!picker) return;
+
+        const ctx = getShiftContext(prefix);
+        const status = { AM: describeShift('AM', ctx), PM: describeShift('PM', ctx) };
+
+        // Keep the customer's own pick; fall back to the other shift only while it is unavailable.
+        const choice = state.shiftChoice[prefix];
+        const other = choice === 'AM' ? 'PM' : 'AM';
+        const selected = status[choice].open ? choice : status[other].open ? other : '';
+
+        picker.querySelectorAll(`input[name="${prefix}-shift"]`).forEach(radio => {
+            radio.disabled = !status[radio.value].open;
+            radio.checked = radio.value === selected;
+        });
+
+        ['AM', 'PM'].forEach(shift => {
+            const slotsEl = document.getElementById(`${prefix}-slots-${shift.toLowerCase()}`);
+            if (slotsEl) slotsEl.textContent = status[shift].text;
+        });
+
+        const noteEl = document.getElementById(`${prefix}-shift-note`);
+        if (noteEl) {
+            const note = getShiftNote(selected, ctx);
+            noteEl.textContent = note.text;
+            noteEl.classList.toggle('is-warning', note.isWarning);
+        }
+    });
+}
+
+function initShiftPickers() {
+    ['supply', 'hauling'].forEach(prefix => {
+        document.querySelectorAll(`input[name="${prefix}-shift"]`).forEach(radio => {
+            radio.addEventListener('change', () => {
+                state.shiftChoice[prefix] = radio.value;
+                renderShiftPickers();
+                checkDateAvailabilityWarning();
+            });
+        });
+    });
+
+    // Apply the same-day cutoffs even while the page stays open.
+    const refresh = () => {
+        const today = getTodayISO();
+        ['supply-date', 'hauling-date', 'rental-date'].forEach(id => {
+            const input = document.getElementById(id);
+            if (input) input.min = today;
+        });
+        renderShiftPickers();
+    };
+    setInterval(refresh, 30000);
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) refresh();
+    });
+    renderShiftPickers();
+}
+
+// Shift wording used on the checkout window, ticket, PNG and chat message.
+function formatShiftText(order) {
+    if (!order || order.type === 'rental' || !order.shift) return '';
+    if (order.farZone) return `${SHIFT_LABELS.AM} (truck held all day)`;
+    if (order.shift === 'AM+PM') {
+        const loads = order.shiftLoads || { am: 0, pm: 0 };
+        return `Morning ×${loads.am} (8 AM – 12 PM) + Afternoon ×${loads.pm} (1 – 5 PM)`;
+    }
+    return SHIFT_LABELS[order.shift] || '';
+}
+
 function buildSlotRequestsForService(serviceType, dateStr, qtyOrDays, options = {}) {
-    const maxTrucks = Math.max(1, Number(state.fleet.trucks || 4));
+    const maxTrucks = getMaxTrucks();
     const slots = [];
 
-    if (serviceType === 'supply') {
-        const truckUnits = Math.min(Math.max(1, qtyOrDays), maxTrucks);
-        slots.push({ date: dateStr, resource: 'truck', count: truckUnits });
-    } else if (serviceType === 'hauling') {
-        const truckUnits = Math.min(Math.max(1, qtyOrDays), maxTrucks);
-        slots.push({ date: dateStr, resource: 'truck', count: truckUnits });
-        if (options.includeBackhoe) {
+    if (serviceType === 'supply' || serviceType === 'hauling') {
+        slots.push({
+            date: dateStr,
+            resource: 'truck',
+            count: Math.max(1, qtyOrDays),
+            shift: options.shift || state.shiftChoice[serviceType],
+            far: Boolean(options.far)
+        });
+        if (serviceType === 'hauling' && options.includeBackhoe) {
             slots.push({ date: dateStr, resource: 'backhoe', count: 1 });
         }
     } else if (serviceType === 'rental') {
@@ -349,29 +514,38 @@ function buildSlotRequestsForService(serviceType, dateStr, qtyOrDays, options = 
 }
 
 function findSlotConflict(slotRequests) {
-    const maxTrucks = Math.max(1, Number(state.fleet.trucks || 4));
+    const maxTrucks = getMaxTrucks();
     const maxBackhoes = Math.max(1, Number(state.fleet.backhoes || 2));
 
     for (const req of slotRequests) {
         const day = state.availability[req.date] || {};
         const isBackhoe = req.resource === 'backhoe';
-        const limit = isBackhoe ? maxBackhoes : maxTrucks;
-        const used = isBackhoe ? Number(day.backhoes || 0) : Number(day.trucks || 0);
-        const fullBlock = isBackhoe ? Boolean(day.fullBlockBackhoe) : Boolean(day.fullBlockTruck);
+        const note = day.notes?.[isBackhoe ? 'backhoe' : 'truck'] || '';
 
-        if (fullBlock || used + req.count > limit) {
-            const note = day.notes?.[isBackhoe ? 'backhoe' : 'truck'] || '';
-            return {
-                ...req,
-                available: fullBlock ? 0 : Math.max(0, limit - used),
-                note
-            };
+        if (isBackhoe) {
+            const used = Number(day.backhoes || 0);
+            if (day.fullBlockBackhoe || used + req.count > maxBackhoes) {
+                return { ...req, note };
+            }
+        } else {
+            const plan = planTruckAllocation({
+                day,
+                date: req.date,
+                count: req.count,
+                shift: req.shift || null,
+                far: Boolean(req.far),
+                maxTrucks
+            });
+            if (!plan.ok) return { ...req, note };
         }
     }
     return null;
 }
 
 function checkDateAvailabilityWarning() {
+    // A booking that just filled the last slot must not warn its own customer.
+    if (document.getElementById('receipt-modal')?.style.display === 'flex') return;
+
     let serviceType = 'supply';
     let dateStr = '';
     let qtyOrDays = 1;
@@ -380,13 +554,19 @@ function checkDateAvailabilityWarning() {
     if (state.activeTab === 'tab-supply') {
         serviceType = 'supply';
         dateStr = document.getElementById('supply-date')?.value || '';
-        qtyOrDays = Math.max(1, getSupplySummary().totalLoads);
+        const ctx = getShiftContext('supply');
+        qtyOrDays = ctx.count;
+        options = { shift: getSelectedShift('supply'), far: ctx.far };
     } else if (state.activeTab === 'tab-hauling') {
         serviceType = 'hauling';
         dateStr = document.getElementById('hauling-date')?.value || '';
         const haul = getHaulingSummary();
         qtyOrDays = haul.loads;
-        options = { includeBackhoe: haul.includeBackhoe };
+        options = {
+            includeBackhoe: haul.includeBackhoe,
+            shift: getSelectedShift('hauling'),
+            far: getShiftContext('hauling').far
+        };
     } else {
         serviceType = 'rental';
         dateStr = document.getElementById('rental-date')?.value || '';
@@ -399,14 +579,19 @@ function checkDateAvailabilityWarning() {
 
     const slots = buildSlotRequestsForService(serviceType, dateStr, qtyOrDays, options);
     const conflict = findSlotConflict(slots);
-    if (conflict) {
-        const unitLabel = conflict.resource === 'backhoe' ? 'Komatsu PC30 Backhoe' : 'Dump Truck';
-        const reason = conflict.note ? ` (${conflict.note})` : '';
-        showToast(
-            `${unitLabel} unavailable on ${formatReadableDate(conflict.date)}${reason}. Please pick another date.`,
-            'error'
-        );
+    if (!conflict) return;
+
+    const reason = conflict.note ? ` (${conflict.note})` : '';
+    if (conflict.resource === 'truck' && serviceType !== 'rental') {
+        const prefix = serviceType;
+        showToast(getShiftNote(getSelectedShift(prefix), getShiftContext(prefix)).text, 'error');
+        return;
     }
+    const unitLabel = conflict.resource === 'backhoe' ? 'Komatsu PC30 Backhoe' : 'Dump Truck';
+    showToast(
+        `${unitLabel} unavailable on ${formatReadableDate(conflict.date)}${reason}. Please pick another date.`,
+        'error'
+    );
 }
 
 // =========================================
@@ -1074,6 +1259,7 @@ function recalculateAll() {
             : formatPeso(rent.grandTotal);
     }
 
+    renderShiftPickers();
     updateMobileBar();
 }
 
@@ -1296,12 +1482,18 @@ window.prepareCheckout = function (serviceType) {
             return;
         }
 
-        const slotRequests = buildSlotRequestsForService('supply', date, sup.totalLoads);
-        const conflict = findSlotConflict(slotRequests);
-        if (conflict) {
-            showToast(`Sorry, Dump Trucks are fully booked on ${formatReadableDate(conflict.date)}. Please choose another date.`, 'error');
+        renderShiftPickers();
+        const shift = getSelectedShift('supply');
+        const shiftCtx = getShiftContext('supply');
+        const slotRequests = buildSlotRequestsForService('supply', date, sup.totalLoads, {
+            shift,
+            far: shiftCtx.far
+        });
+        if (!shift || findSlotConflict(slotRequests)) {
+            showToast(getShiftNote(shift, shiftCtx).text, 'error');
             return;
         }
+        const plan = planTruckAllocation({ ...shiftCtx, shift });
 
         const totalDisplay = sup.feeInfo.isCustom
             ? `${formatPeso(sup.grandTotal)} + Custom Delivery`
@@ -1314,6 +1506,9 @@ window.prepareCheckout = function (serviceType) {
             preferredDate: date,
             qty: sup.totalLoads,
             truckUnits: Math.min(sup.totalLoads, maxTrucks),
+            shift: plan.shift,
+            shiftLoads: { am: plan.am, pm: plan.pm },
+            farZone: shiftCtx.far,
             materialSummary: sup.lineItems.map(i => i.label).join(', '),
             items: [
                 ...sup.lineItems,
@@ -1347,10 +1542,20 @@ window.prepareCheckout = function (serviceType) {
             return;
         }
 
+        renderShiftPickers();
+        const shift = getSelectedShift('hauling');
+        const shiftCtx = getShiftContext('hauling');
         const slotRequests = buildSlotRequestsForService('hauling', date, haul.loads, {
-            includeBackhoe: haul.includeBackhoe
+            includeBackhoe: haul.includeBackhoe,
+            shift,
+            far: shiftCtx.far
         });
         const conflict = findSlotConflict(slotRequests);
+        if (!shift || conflict?.resource === 'truck') {
+            showToast(getShiftNote(shift, shiftCtx).text, 'error');
+            return;
+        }
+        const plan = planTruckAllocation({ ...shiftCtx, shift });
         if (conflict) {
             const label = conflict.resource === 'backhoe' ? 'Komatsu PC30 Backhoe' : 'Dump Truck';
             showToast(`Sorry, our ${label} is unavailable on ${formatReadableDate(conflict.date)}. Please pick another date.`, 'error');
@@ -1389,6 +1594,9 @@ window.prepareCheckout = function (serviceType) {
             preferredDate: date,
             qty: haul.loads,
             truckUnits: Math.min(haul.loads, maxTrucks),
+            shift: plan.shift,
+            shiftLoads: { am: plan.am, pm: plan.pm },
+            farZone: shiftCtx.far,
             wasteType: haul.wasteType,
             includeBackhoe: haul.includeBackhoe,
             items,
@@ -1469,6 +1677,12 @@ window.prepareCheckout = function (serviceType) {
     const datePreview = document.getElementById('checkout-schedule-date');
     if (brgyPreview) brgyPreview.textContent = state.pendingCheckout.barangay;
     if (datePreview) datePreview.textContent = formatReadableDate(state.pendingCheckout.preferredDate);
+
+    const shiftText = formatShiftText(state.pendingCheckout);
+    const shiftWrap = document.getElementById('checkout-schedule-shift-wrap');
+    const shiftPreview = document.getElementById('checkout-schedule-shift');
+    if (shiftWrap) shiftWrap.style.display = shiftText ? 'block' : 'none';
+    if (shiftPreview) shiftPreview.textContent = shiftText;
 
     const modal = document.getElementById('checkout-modal');
     if (modal) modal.style.display = 'flex';
@@ -1580,11 +1794,17 @@ function initCheckoutForm() {
         } catch (err) {
             console.error('Order creation failed:', err);
             const msg = String(err?.message || '');
-            if (msg.startsWith('SLOT_UNAVAILABLE:')) {
+            if (msg.startsWith('SHIFT_CLOSED:')) {
+                const closedShift = msg.split(':')[1] === 'PM' ? 'Afternoon' : 'Morning';
+                window.closeModal('checkout-modal');
+                renderShiftPickers();
+                showToast(`${closedShift} dispatch just closed for today. Please check the shift and date again.`, 'error');
+            } else if (msg.startsWith('SLOT_UNAVAILABLE:')) {
                 const [, resource, conflictDate] = msg.split(':');
                 const unitLabel = resource === 'backhoe' ? 'Komatsu PC30 Backhoe' : 'Dump Truck';
+                window.closeModal('checkout-modal');
                 showToast(
-                    `Sorry, our ${unitLabel} just filled up for ${formatReadableDate(conflictDate)}. Please pick another date.`,
+                    `Sorry, our ${unitLabel} just filled up for ${formatReadableDate(conflictDate)}. Please check the shift or pick another date.`,
                     'error'
                 );
             } else {
@@ -1632,6 +1852,14 @@ function renderReceiptModal(ticket) {
             </div>
         `).join('');
 
+        const shiftText = formatShiftText(ticket);
+        const shiftHtml = shiftText
+            ? `<div class="ticket-span-2">
+                    <small>Shift</small>
+                    <strong>${escapeHtml(shiftText)}</strong>
+                </div>`
+            : '';
+
         summaryEl.innerHTML = `
             <div class="ticket-grid">
                 <div>
@@ -1658,6 +1886,7 @@ function renderReceiptModal(ticket) {
                     <small>Payment Method</small>
                     <strong>${escapeHtml(paymentLabel)}</strong>
                 </div>
+                ${shiftHtml}
                 <div class="ticket-span-2">
                     <small>Site Address</small>
                     <strong>${escapeHtml(c.address)}</strong>
@@ -1744,6 +1973,7 @@ function buildShareMessage(t) {
         `Service: ${t.serviceType}`,
         `Name: ${c.name} (${c.phone})`,
         `Date: ${formatReadableDate(d.date)}`,
+        ...(formatShiftText(t) ? [`Shift: ${formatShiftText(t)}`] : []),
         `Location: ${d.barangay} - ${c.address}`,
         ...(d.pinnedCoords ? [`Map Pin: https://maps.google.com/?q=${d.pinnedCoords.lat},${d.pinnedCoords.lng}`] : []),
         '---',
@@ -1762,7 +1992,8 @@ function downloadQuotePng(t) {
 
     const canvas = document.createElement('canvas');
     const width = 760;
-    const height = 560 + items.length * 36;
+    const shiftText = formatShiftText(t);
+    const height = 560 + items.length * 36 + (shiftText ? 32 : 0);
     canvas.width = width;
     canvas.height = height;
 
@@ -1809,6 +2040,7 @@ function downloadQuotePng(t) {
     let y = 242;
     const metaRows = [
         ['Customer:', `${c.name} (${c.phone})`],
+        ...(shiftText ? [['Shift:', shiftText]] : []),
         ['Barangay:', d.barangay],
         ['Site Address:', c.address],
         ['Payment:', `${d.paymentMethod === 'COD' ? 'Cash on Delivery (COD)' : 'GCash / Bank Transfer'}${t.paymentRef ? ' • Ref: ' + t.paymentRef : ''}`]

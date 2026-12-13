@@ -17,7 +17,7 @@
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
     <link rel="icon" type="image/jpeg" href="./gbc-logo.jpg">
     <link rel="apple-touch-icon" href="./gbc-logo.jpg">
-    <link rel="stylesheet" href="styles.css?v=14">
+    <link rel="stylesheet" href="styles.css?v=15">
     <link rel="manifest" href="manifest.json">
     <meta name="theme-color" content="#1E3577">
 
@@ -192,6 +192,29 @@
                 </div>
             </div>
 
+            <div id="supply-shift-picker" class="shift-picker">
+                <span id="supply-shift-label" class="shift-picker-label">Preferred Delivery Shift</span>
+                <div class="shift-toggle" role="radiogroup" aria-labelledby="supply-shift-label">
+                    <label class="shift-option">
+                        <input type="radio" name="supply-shift" value="AM" checked>
+                        <span class="shift-copy">
+                            <strong>Morning</strong>
+                            <span class="shift-hours">8:00 AM &ndash; 12:00 PM</span>
+                            <small id="supply-slots-am" class="shift-slots">Pick a date to see trucks</small>
+                        </span>
+                    </label>
+                    <label class="shift-option">
+                        <input type="radio" name="supply-shift" value="PM">
+                        <span class="shift-copy">
+                            <strong>Afternoon</strong>
+                            <span class="shift-hours">1:00 PM &ndash; 5:00 PM</span>
+                            <small id="supply-slots-pm" class="shift-slots">Pick a date to see trucks</small>
+                        </span>
+                    </label>
+                </div>
+                <small id="supply-shift-note" class="shift-note" role="status" aria-live="polite"></small>
+            </div>
+
             <hr class="step-divider">
 
             <div class="step-heading">
@@ -284,6 +307,29 @@
                     <label for="hauling-date">Preferred Pickup Date</label>
                     <input type="date" id="hauling-date">
                 </div>
+            </div>
+
+            <div id="hauling-shift-picker" class="shift-picker">
+                <span id="hauling-shift-label" class="shift-picker-label">Preferred Pickup Shift</span>
+                <div class="shift-toggle" role="radiogroup" aria-labelledby="hauling-shift-label">
+                    <label class="shift-option">
+                        <input type="radio" name="hauling-shift" value="AM" checked>
+                        <span class="shift-copy">
+                            <strong>Morning</strong>
+                            <span class="shift-hours">8:00 AM &ndash; 12:00 PM</span>
+                            <small id="hauling-slots-am" class="shift-slots">Pick a date to see trucks</small>
+                        </span>
+                    </label>
+                    <label class="shift-option">
+                        <input type="radio" name="hauling-shift" value="PM">
+                        <span class="shift-copy">
+                            <strong>Afternoon</strong>
+                            <span class="shift-hours">1:00 PM &ndash; 5:00 PM</span>
+                            <small id="hauling-slots-pm" class="shift-slots">Pick a date to see trucks</small>
+                        </span>
+                    </label>
+                </div>
+                <small id="hauling-shift-note" class="shift-note" role="status" aria-live="polite"></small>
             </div>
 
             <hr class="step-divider">
@@ -466,6 +512,10 @@
                 <div>
                     <small>Scheduled Date</small>
                     <strong id="checkout-schedule-date">&mdash;</strong>
+                </div>
+                <div id="checkout-schedule-shift-wrap" style="display:none;">
+                    <small>Preferred Shift</small>
+                    <strong id="checkout-schedule-shift">&mdash;</strong>
                 </div>
             </div>
 

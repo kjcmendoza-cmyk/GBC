@@ -3101,3 +3101,128 @@ header a[href^="tel:"] svg {
         display: none !important;
     }
 }
+
+/* =========================================
+   SHIFT PICKER & DISPATCH SHIFT BADGES
+   ========================================= */
+.shift-picker {
+    margin-bottom: 1.1rem;
+}
+
+.shift-picker-label {
+    display: block;
+    font-weight: 600;
+    color: var(--text-dark);
+    margin-bottom: 0.38rem;
+    font-size: 0.84rem;
+}
+
+.shift-toggle {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.6rem;
+}
+
+.shift-option {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.55rem;
+    min-height: 44px;
+    padding: 0.72rem 0.78rem;
+    border: 1.5px solid var(--border);
+    border-radius: 11px;
+    background: #FFFFFF;
+    cursor: pointer;
+    transition: border-color 0.16s ease, background 0.16s ease;
+}
+
+.shift-option:has(input:checked) {
+    border-color: var(--amber-main);
+    background: var(--amber-soft);
+}
+
+.shift-option:has(input:disabled) {
+    background: var(--surface-subtle);
+    cursor: not-allowed;
+    opacity: 0.6;
+}
+
+.shift-option input[type="radio"] {
+    width: 16px;
+    height: 16px;
+    margin-top: 0.16rem;
+    accent-color: var(--amber-main);
+    flex-shrink: 0;
+}
+
+.shift-copy {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    line-height: 1.3;
+    font-variant-numeric: tabular-nums;
+}
+
+.shift-copy strong {
+    font-size: 0.86rem;
+    color: var(--text-dark);
+}
+
+.shift-hours {
+    font-size: 0.74rem;
+    color: var(--text-main);
+}
+
+.shift-slots {
+    margin-top: 0.2rem;
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: var(--green-hover);
+}
+
+.shift-option:has(input:disabled) .shift-slots {
+    color: #B91C1C;
+}
+
+.shift-note {
+    display: block;
+    margin-top: 0.45rem;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--text-muted);
+}
+
+.shift-note:empty {
+    display: none;
+}
+
+.shift-note.is-warning {
+    color: var(--amber-dark);
+}
+
+#checkout-schedule-shift-wrap {
+    grid-column: 1 / -1;
+}
+
+.order-type-pill.shift-pill {
+    border: 1px solid transparent;
+    white-space: nowrap;
+}
+
+.order-type-pill.shift-am {
+    background: var(--amber-soft);
+    border-color: var(--amber-border);
+    color: var(--amber-dark);
+}
+
+.order-type-pill.shift-pm {
+    background: #EFF6FF;
+    border-color: #BFDBFE;
+    color: #1D4ED8;
+}
+
+.order-type-pill.shift-full {
+    background: var(--obsidian-950);
+    border-color: var(--obsidian-950);
+    color: #FFFFFF;
+}

@@ -13,7 +13,6 @@ import {
     where,
     orderBy,
     runTransaction,
-    increment,
     onSnapshot,
     limit
 } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
@@ -59,19 +58,134 @@ function addDaysToDateStr(dateStr, daysToAdd) {
     return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
 }
 
+// =========================================
+// SHIFT & ZONE RULES (shared by app.js and admin.js)
+// =========================================
+export const SHIFT_LABELS = {
+    AM: 'Morning: 8 AM – 12 PM',
+    PM: 'Afternoon: 1 PM – 5 PM'
+};
+export const FAR_ZONE_FEE = 500;
+const SHIFT_CUTOFF_MINUTES = { AM: 11 * 60 + 30, PM: 15 * 60 };
+
+function toCount(value) {
+    const n = Number(value);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+// Asia/Manila is UTC+8 all year (no daylight saving), independent of the device timezone.
+export function getManilaNow(now = new Date()) {
+    const manila = new Date(now.getTime() + 8 * 60 * 60 * 1000);
+    return {
+        date: manila.toISOString().slice(0, 10),
+        minutes: manila.getUTCHours() * 60 + manila.getUTCMinutes()
+    };
+}
+
+export function isShiftClosed(dateStr, shift, now = new Date()) {
+    const manila = getManilaNow(now);
+    if (!dateStr) return false;
+    if (dateStr < manila.date) return true;
+    return dateStr === manila.date && manila.minutes >= SHIFT_CUTOFF_MINUTES[shift];
+}
+
+export function isFarBarangay(brgy) {
+    if (!brgy) return false;
+    if (brgy.customQuote || /custom quote|outer/i.test(brgy.name || '')) return true;
+    return [brgy.fee, brgy.deliveryFee, brgy.haulingSurcharge, brgy.mobilizationFee]
+        .some(v => toCount(v) >= FAR_ZONE_FEE);
+}
+
+// Trucks already taken per shift. Legacy entries only have `trucks` (a full-day count).
+export function getShiftUsage(day = {}) {
+    return {
+        am: toCount(day.trucks_am ?? day.trucks),
+        pm: toCount(day.trucks_pm ?? day.trucks)
+    };
+}
+
+export function getFreeTrucks(day = {}, maxTrucks = 4) {
+    if (day.fullBlockTruck) return { am: 0, pm: 0 };
+    const used = getShiftUsage(day);
+    return {
+        am: Math.max(0, maxTrucks - used.am),
+        pm: Math.max(0, maxTrucks - used.pm)
+    };
+}
+
+/**
+ * Decides how many trucks an order takes in each shift.
+ * shift = 'AM' | 'PM' for Supply/Hauling; omit it for a full-day hold (rental hauling add-on).
+ * far = true locks both shifts and is only bookable as a Morning dispatch.
+ * Returns { ok, am, pm, shift, reason } where reason is 'FULL' or 'CLOSED'.
+ */
+export function planTruckAllocation({ day = {}, date = '', count = 1, shift = null, far = false, maxTrucks = 4, now = new Date() }) {
+    const units = Math.max(1, parseInt(count, 10) || 1);
+    const free = getFreeTrucks(day, maxTrucks);
+    const fail = (reason, failedShift) => ({ ok: false, am: 0, pm: 0, shift: failedShift, reason });
+    const done = (am, pm) => ({
+        ok: true,
+        am,
+        pm,
+        shift: far || !shift ? 'FULL' : am && pm ? 'AM+PM' : am ? 'AM' : 'PM',
+        reason: ''
+    });
+
+    if (!shift) {
+        return units <= Math.min(free.am, free.pm) ? done(units, units) : fail('FULL', 'FULL');
+    }
+
+    const wanted = far ? 'AM' : shift;
+    if (isShiftClosed(date, wanted, now)) return fail('CLOSED', wanted);
+
+    if (far) {
+        return units <= Math.min(free.am, free.pm) ? done(units, units) : fail('FULL', 'AM');
+    }
+    if (wanted === 'PM') {
+        return units <= free.pm ? done(0, units) : fail('FULL', 'PM');
+    }
+
+    // Morning: overflow loads roll into the Afternoon.
+    const am = Math.min(units, free.am);
+    const pm = units - am;
+    const openPm = isShiftClosed(date, 'PM', now) ? 0 : free.pm;
+    return am > 0 && pm <= openPm ? done(am, pm) : fail('FULL', 'AM');
+}
+
+// Trucks an existing order holds in each shift. Orders without shiftLoads were full-day bookings.
+export function getOrderShiftLoads(order) {
+    if (order?.shiftLoads) {
+        return { am: toCount(order.shiftLoads.am), pm: toCount(order.shiftLoads.pm) };
+    }
+    const units = Math.max(1, parseInt(order?.truckUnits, 10) || 1);
+    return { am: units, pm: units };
+}
+
+// Badge text for admin rows and tickets.
+export function getOrderShiftLabel(order) {
+    if (order?.type === 'rental' || !order?.shift || order.shift === 'FULL') return 'Full Day';
+    if (order.shift === 'AM+PM') {
+        const loads = getOrderShiftLoads(order);
+        return `AM ×${loads.am} + PM ×${loads.pm}`;
+    }
+    return order.shift;
+}
+
 function getOrderSlotRequests(order) {
     if (!order || !['pending', 'confirmed'].includes(order.status) || !order.details?.date) {
         return [];
     }
     const start = order.details.date;
     const slots = [];
-    // truckUnits is what was actually reserved. Older bookings have no field and reserved 1.
-    const truckUnits = Math.max(1, parseInt(order.truckUnits, 10) || 1);
+    const addTruck = () => {
+        const loads = getOrderShiftLoads(order);
+        slots.push({ date: start, resource: 'truck', am: loads.am, pm: loads.pm });
+    };
 
     if (order.type === 'supply') {
-        slots.push({ date: start, resource: 'truck', count: truckUnits });
+        addTruck();
     } else if (order.type === 'hauling') {
-        slots.push({ date: start, resource: 'truck', count: truckUnits });
+        addTruck();
         if (order.details.hasBackhoe) {
             slots.push({ date: start, resource: 'backhoe', count: 1 });
         }
@@ -81,7 +195,7 @@ function getOrderSlotRequests(order) {
             slots.push({ date: addDaysToDateStr(start, i), resource: 'backhoe', count: 1 });
         }
         if (order.details.hasHaul) {
-            slots.push({ date: start, resource: 'truck', count: truckUnits });
+            addTruck();
         }
     }
     return slots;
@@ -89,26 +203,119 @@ function getOrderSlotRequests(order) {
 
 function buildUpdatedAvailabilityDates(currentAvail, oldSlots, newSlots) {
     const deltas = {};
-    const addDelta = (date, resource, diff) => {
-        if (!date) return;
-        if (!deltas[date]) deltas[date] = { truck: 0, backhoe: 0 };
-        deltas[date][resource] += diff;
+    const addDelta = (slot, sign) => {
+        if (!slot.date) return;
+        if (!deltas[slot.date]) deltas[slot.date] = { am: 0, pm: 0, backhoe: 0 };
+        if (slot.resource === 'backhoe') {
+            deltas[slot.date].backhoe += sign * slot.count;
+        } else {
+            deltas[slot.date].am += sign * slot.am;
+            deltas[slot.date].pm += sign * slot.pm;
+        }
     };
 
-    oldSlots.forEach(s => addDelta(s.date, s.resource, -s.count));
-    newSlots.forEach(s => addDelta(s.date, s.resource, s.count));
+    oldSlots.forEach(s => addDelta(s, -1));
+    newSlots.forEach(s => addDelta(s, 1));
 
     const dateUpdates = {};
     for (const [date, diff] of Object.entries(deltas)) {
-        if (diff.truck === 0 && diff.backhoe === 0) continue;
+        if (diff.am === 0 && diff.pm === 0 && diff.backhoe === 0) continue;
         const existing = currentAvail[date] || {};
-        dateUpdates[date] = {
-            ...existing,
-            trucks: Math.max(0, (existing.trucks || 0) + diff.truck),
-            backhoes: Math.max(0, (existing.backhoes || 0) + diff.backhoe)
-        };
+        const day = { ...existing };
+        if (diff.am !== 0 || diff.pm !== 0) {
+            const used = getShiftUsage(existing);
+            setTruckUsage(day, Math.max(0, used.am + diff.am), Math.max(0, used.pm + diff.pm));
+        }
+        if (diff.backhoe !== 0) {
+            day.backhoes = Math.max(0, toCount(existing.backhoes) + diff.backhoe);
+        }
+        dateUpdates[date] = day;
     }
     return dateUpdates;
+}
+
+// `trucks` mirrors the busier shift so pages still on the old version never overbook.
+function setTruckUsage(day, am, pm) {
+    day.trucks_am = am;
+    day.trucks_pm = pm;
+    day.trucks = Math.max(am, pm);
+}
+
+// Checks every requested slot against fresh data, then returns the day entries to write.
+function planReservation(currentAvail, orderData, slotRequests, fleetLimits) {
+    const dateUpdates = {};
+    let orderFields = {};
+
+    for (const req of slotRequests) {
+        const day = dateUpdates[req.date] || { ...(currentAvail[req.date] || {}) };
+
+        if (req.resource === 'backhoe') {
+            const used = toCount(day.backhoes);
+            if (day.fullBlockBackhoe || used + req.count > fleetLimits.backhoes) {
+                throw new Error(`SLOT_UNAVAILABLE:backhoe:${req.date}`);
+            }
+            day.backhoes = used + req.count;
+        } else {
+            const plan = planTruckAllocation({
+                day,
+                date: req.date,
+                count: req.count,
+                shift: req.shift || null,
+                far: Boolean(req.far),
+                maxTrucks: fleetLimits.trucks
+            });
+            if (!plan.ok) {
+                throw new Error(plan.reason === 'CLOSED'
+                    ? `SHIFT_CLOSED:${plan.shift}:${req.date}`
+                    : `SLOT_UNAVAILABLE:truck:${req.date}`);
+            }
+            const used = getShiftUsage(day);
+            setTruckUsage(day, used.am + plan.am, used.pm + plan.pm);
+            orderFields = {
+                shift: plan.shift,
+                requestedShift: req.shift || null,
+                farZone: Boolean(req.far),
+                shiftLoads: { am: plan.am, pm: plan.pm },
+                truckUnits: Math.max(plan.am, plan.pm)
+            };
+        }
+        dateUpdates[req.date] = day;
+    }
+
+    // Written onto the caller's object so the ticket shows the allocation actually reserved.
+    Object.assign(orderData, orderFields);
+    return dateUpdates;
+}
+
+// New truck allocation after an admin edits the load count or date (admin may override capacity).
+function replanEditedOrder(currentAvail, existingOrder, updatedOrder, newQty, maxTrucks) {
+    if (existingOrder.type === 'rental') return {};
+
+    const unchanged = newQty === Number(existingOrder.details?.qty)
+        && updatedOrder.details.date === existingOrder.details?.date;
+    if (unchanged) return {};
+
+    const units = Math.min(newQty, maxTrucks);
+    if (!existingOrder.shiftLoads) return { truckUnits: units };
+
+    if (existingOrder.shift === 'FULL') {
+        return { truckUnits: units, shiftLoads: { am: units, pm: units } };
+    }
+
+    // Free the order's own trucks before looking for room.
+    const released = {
+        ...currentAvail,
+        ...buildUpdatedAvailabilityDates(currentAvail, getOrderSlotRequests(existingOrder), [])
+    };
+    const free = getFreeTrucks(released[updatedOrder.details.date] || {}, maxTrucks);
+    const am = existingOrder.requestedShift === 'PM' ? 0 : Math.min(newQty, free.am);
+    const pm = Math.min(newQty - am, maxTrucks);
+
+    return {
+        shift: am && pm ? 'AM+PM' : am ? 'AM' : 'PM',
+        shiftLoads: { am, pm },
+        truckUnits: Math.max(am, pm)
+    };
 }
 export const DbService = {
     async savePaymentReference(ticketId, refCode) {
@@ -221,20 +428,7 @@ const cleanTicketId = String(ticketId || '').trim();
 async reserveAndSaveOrder(orderData, slotRequests, fleetLimits) {
         if (DEMO_MODE) {
             const avail = JSON.parse(localStorage.getItem('gbc_availability') || '{}');
-            for (const req of slotRequests) {
-                const day = avail[req.date] || { trucks: 0, backhoes: 0 };
-                const max = req.resource === 'backhoe' ? fleetLimits.backhoes : fleetLimits.trucks;
-                const used = req.resource === 'backhoe' ? (day.backhoes || 0) : (day.trucks || 0);
-                const fullBlock = req.resource === 'backhoe' ? day.fullBlockBackhoe : day.fullBlockTruck;
-                if (fullBlock || used + req.count > max) {
-                    throw new Error(`SLOT_UNAVAILABLE:${req.resource}:${req.date}`);
-                }
-            }
-            for (const req of slotRequests) {
-                if (!avail[req.date]) avail[req.date] = { trucks: 0, backhoes: 0 };
-                const key = req.resource === 'backhoe' ? 'backhoes' : 'trucks';
-                avail[req.date][key] = (avail[req.date][key] || 0) + req.count;
-            }
+            Object.assign(avail, planReservation(avail, orderData, slotRequests, fleetLimits));
             localStorage.setItem('gbc_availability', JSON.stringify(avail));
             return await this.saveOrder(orderData);
         }
@@ -245,26 +439,9 @@ async reserveAndSaveOrder(orderData, slotRequests, fleetLimits) {
         await runTransaction(db, async (tx) => {
             const snap = await tx.get(availRef);
             const currentAvail = snap.exists() ? snap.data() : {};
+            const dateUpdates = planReservation(currentAvail, orderData, slotRequests, fleetLimits);
 
-            for (const req of slotRequests) {
-                const day = currentAvail[req.date] || {};
-                const max = req.resource === 'backhoe' ? fleetLimits.backhoes : fleetLimits.trucks;
-                const used = req.resource === 'backhoe' ? (day.backhoes || 0) : (day.trucks || 0);
-                const fullBlock = req.resource === 'backhoe' ? day.fullBlockBackhoe : day.fullBlockTruck;
-
-                if (fullBlock || used + req.count > max) {
-                    throw new Error(`SLOT_UNAVAILABLE:${req.resource}:${req.date}`);
-                }
-            }
-
-            const nestedUpdates = {};
-            for (const req of slotRequests) {
-                if (!nestedUpdates[req.date]) nestedUpdates[req.date] = {};
-                const field = req.resource === 'backhoe' ? 'backhoes' : 'trucks';
-                nestedUpdates[req.date][field] = increment(req.count);
-            }
-
-            tx.set(availRef, nestedUpdates, { merge: true });
+            tx.set(availRef, dateUpdates, { merge: true });
             tx.set(newBookingRef, {
                 ...orderData,
                 createdAt: new Date()
@@ -289,8 +466,10 @@ async updateOrderDetails(id, newQty, newTotal, newMaterial = null, newDate = nul
       if (orders[idx].type === 'rental') {
         orders[idx].details.days = newQty;
       } else {
+            const before = { ...orders[idx], details: { ...orders[idx].details } };
+            const target = { details: { ...before.details, date: newDate || before.details.date } };
+            Object.assign(orders[idx], replanEditedOrder(avail, before, target, newQty, maxTrucks));
             orders[idx].details.qty = newQty;
-            orders[idx].truckUnits = Math.min(newQty, maxTrucks);
         }
         orders[idx].details.total = newTotal;
         orders[idx].totalAmount = totalAmount;
@@ -319,13 +498,11 @@ async updateOrderDetails(id, newQty, newTotal, newMaterial = null, newDate = nul
             const existingOrder = bookingSnap.data();
             const currentAvail = availSnap.exists() ? availSnap.data() : {};
             const maxTrucks = (globalSnap.exists() && Number(globalSnap.data()?.fleet?.trucks)) || 4;
-            const cappedTruckUnits = Math.min(newQty, maxTrucks);
 
             const isRental = existingOrder.type === 'rental';
             const qtyField = isRental ? 'days' : 'qty';
             const updatedOrder = {
                 ...existingOrder,
-                ...(isRental ? {} : { truckUnits: cappedTruckUnits }),
                 details: {
                     ...(existingOrder.details || {}),
                     [qtyField]: newQty,
@@ -335,6 +512,9 @@ async updateOrderDetails(id, newQty, newTotal, newMaterial = null, newDate = nul
                 }
             };
 
+            const allocation = replanEditedOrder(currentAvail, existingOrder, updatedOrder, newQty, maxTrucks);
+            Object.assign(updatedOrder, allocation);
+
             const oldSlots = getOrderSlotRequests(existingOrder);
             const newSlots = getOrderSlotRequests(updatedOrder);
             const dateUpdates = buildUpdatedAvailabilityDates(currentAvail, oldSlots, newSlots);
@@ -343,7 +523,7 @@ async updateOrderDetails(id, newQty, newTotal, newMaterial = null, newDate = nul
                 [`details.${qtyField}`]: newQty,
                 "details.total": newTotal,
                 totalAmount,
-                ...(isRental ? {} : { truckUnits: cappedTruckUnits })
+                ...allocation
             };
             if (newMaterial !== null) bookingUpdates["details.material"] = newMaterial;
             if (newDate) bookingUpdates["details.date"] = newDate;
@@ -515,9 +695,11 @@ async assignOrderDriver(id, driverInfo) {
                 const day = avail[blockData.date] || { trucks: 0, backhoes: 0, notes: {} };
                 if (isAll) {
                     day[isBackhoe ? 'fullBlockBackhoe' : 'fullBlockTruck'] = true;
+                } else if (isBackhoe) {
+                    day.backhoes = toCount(day.backhoes) + 1;
                 } else {
-                    const key = isBackhoe ? 'backhoes' : 'trucks';
-                    day[key] = (day[key] || 0) + 1;
+                    const used = getShiftUsage(day);
+                    setTruckUsage(day, used.am + 1, used.pm + 1);
                 }
                 if (blockData.notes) {
                     day.notes = { ...(day.notes || {}), [isBackhoe ? 'backhoe' : 'truck']: blockData.notes };
@@ -547,9 +729,11 @@ async assignOrderDriver(id, driverInfo) {
 
                 if (isAll) {
                     updatedDay[isBackhoe ? 'fullBlockBackhoe' : 'fullBlockTruck'] = true;
+                } else if (isBackhoe) {
+                    updatedDay.backhoes = toCount(existing.backhoes) + 1;
                 } else {
-                    const key = isBackhoe ? 'backhoes' : 'trucks';
-                    updatedDay[key] = (existing[key] || 0) + 1;
+                    const used = getShiftUsage(existing);
+                    setTruckUsage(updatedDay, used.am + 1, used.pm + 1);
                 }
                 if (blockData.notes) {
                     updatedDay.notes = {
@@ -581,9 +765,11 @@ async assignOrderDriver(id, driverInfo) {
                 if (isAll) {
                     day[isBackhoe ? 'fullBlockBackhoe' : 'fullBlockTruck'] =
                         sameResRemaining.some(b => !b.units || b.units === 'all');
+                } else if (isBackhoe) {
+                    day.backhoes = Math.max(0, toCount(day.backhoes) - 1);
                 } else {
-                    const key = isBackhoe ? 'backhoes' : 'trucks';
-                    day[key] = Math.max(0, (day[key] || 0) - 1);
+                    const used = getShiftUsage(day);
+                    setTruckUsage(day, Math.max(0, used.am - 1), Math.max(0, used.pm - 1));
                 }
                 const noteBlock = sameResRemaining.find(b => b.notes);
                 const notes = { ...(day.notes || {}) };
@@ -626,9 +812,11 @@ async assignOrderDriver(id, driverInfo) {
                 if (isAll) {
                     updatedDay[isBackhoe ? 'fullBlockBackhoe' : 'fullBlockTruck'] =
                         sameResRemaining.some(b => !b.units || b.units === 'all');
+                } else if (isBackhoe) {
+                    updatedDay.backhoes = Math.max(0, toCount(existing.backhoes) - 1);
                 } else {
-                    const key = isBackhoe ? 'backhoes' : 'trucks';
-                    updatedDay[key] = Math.max(0, (existing[key] || 0) - 1);
+                    const used = getShiftUsage(existing);
+                    setTruckUsage(updatedDay, Math.max(0, used.am - 1), Math.max(0, used.pm - 1));
                 }
 
                 const noteBlock = sameResRemaining.find(b => b.notes);

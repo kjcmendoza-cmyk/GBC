@@ -1,4 +1,11 @@
-import { DEMO_MODE, DbService, AuthService } from './firebase-config.js';
+import {
+    DEMO_MODE,
+    DbService,
+    AuthService,
+    getManilaNow,
+    getFreeTrucks,
+    getOrderShiftLabel
+} from './firebase-config.js';
 import { DefaultData } from './davao-data.js';
 
 const adminState = {
@@ -21,6 +28,7 @@ let unsubOrders = null;
 let unsubTickets = null;
 let unsubAvail = null;
 let adminToastTimer = null;
+const pendingStatusUpdates = new Set();
 
 // =========================================
 // HELPERS & NORMALIZATION
@@ -49,12 +57,9 @@ function parseNumericPeso(val) {
     return Number.isFinite(num) ? num : 0;
 }
 
+// Dispatch dates always follow Davao (Asia/Manila) time, whatever the device is set to.
 function getLocalISODate(offsetDays = 0) {
-    const now = new Date();
-    now.setDate(now.getDate() + offsetDays);
-    const offset = now.getTimezoneOffset();
-    const local = new Date(now.getTime() - offset * 60000);
-    return local.toISOString().split('T')[0];
+    return getManilaNow(new Date(Date.now() + offsetDays * 86400000)).date;
 }
 
 function formatReadableDate(isoDate) {
@@ -487,20 +492,23 @@ function renderFleetStrip() {
         const dateLabel = `${months[dt.getMonth()]} ${d}`;
 
         const dayAvail = adminState.availability[iso] || {};
-        const bookedTrucks = dayAvail.fullBlockTruck ? totalTrucks : Number(dayAvail.trucks || 0);
         const bookedBackhoes = dayAvail.fullBlockBackhoe ? totalBackhoes : Number(dayAvail.backhoes || 0);
 
-        const availTrucks = Math.max(0, totalTrucks - bookedTrucks);
+        const freeTrucks = getFreeTrucks(dayAvail, totalTrucks);
         const availBackhoes = Math.max(0, totalBackhoes - bookedBackhoes);
 
-        const isFull = availTrucks === 0 && availBackhoes === 0;
-        const isTight = !isFull && (availTrucks === 0 || availBackhoes === 0 || availTrucks === 1);
+        const fewestTrucks = Math.min(freeTrucks.am, freeTrucks.pm);
+        const isFull = freeTrucks.am === 0 && freeTrucks.pm === 0 && availBackhoes === 0;
+        const isTight = !isFull && (fewestTrucks <= 1 || availBackhoes === 0);
 
         const cardCls = 'fleet-day-card'
             + (i === 0 ? ' is-today' : '')
             + (isFull ? ' is-full' : isTight ? ' is-tight' : '');
 
-        const truckPillCls = availTrucks === 0 ? 'pill-full' : availTrucks === 1 ? 'pill-low' : 'pill-ok';
+        const truckPill = free => {
+            const cls = free === 0 ? 'pill-full' : free === 1 ? 'pill-low' : 'pill-ok';
+            return `<span class="fleet-pill ${cls}">${free}/${totalTrucks}</span>`;
+        };
         const bhPillCls = availBackhoes === 0 ? 'pill-full' : 'pill-ok';
 
         return `
@@ -515,8 +523,12 @@ function renderFleetStrip() {
                 </div>
                 <div class="fleet-metric-list">
                     <div class="fleet-metric-row">
-                        <span class="fleet-metric-name">Trucks</span>
-                        <span class="fleet-pill ${truckPillCls}">${availTrucks}/${totalTrucks}</span>
+                        <span class="fleet-metric-name">AM Trucks</span>
+                        ${truckPill(freeTrucks.am)}
+                    </div>
+                    <div class="fleet-metric-row">
+                        <span class="fleet-metric-name">PM Trucks</span>
+                        ${truckPill(freeTrucks.pm)}
                     </div>
                     <div class="fleet-metric-row">
                         <span class="fleet-metric-name">PC30</span>
@@ -614,6 +626,10 @@ function renderOrdersList() {
                </div>`
             : '';
 
+        // Rentals and legacy bookings hold the whole day.
+        const shiftLabel = getOrderShiftLabel(o);
+        const shiftClass = shiftLabel === 'AM' ? 'shift-am' : shiftLabel === 'PM' ? 'shift-pm' : 'shift-full';
+
         return `
             <article class="order-card status-border-${escapeHtml(o.status)}">
                 <div class="order-header">
@@ -621,6 +637,7 @@ function renderOrdersList() {
                         <span class="order-ticket-id">${escapeHtml(o.ticketId)}</span>
                         <span class="order-type-pill">${escapeHtml(o.serviceType)}</span>
                         <span class="order-type-pill">${formatReadableDate(o.preferredDate)}</span>
+                        <span class="order-type-pill shift-pill ${shiftClass}">${escapeHtml(shiftLabel)}</span>
                     </div>
                     <span class="status-badge status-${escapeHtml(o.status)}">${escapeHtml(o.status)}</span>
                 </div>
@@ -651,10 +668,10 @@ function renderOrdersList() {
                 </div>
 
                 <div class="order-actions-bar">
-                    ${o.status === 'pending' ? `<button type="button" class="btn btn-primary" onclick="updateOrderStatus('${escapeHtml(o.id)}', 'confirmed')">Confirm Order</button>` : ''}
-                    ${o.status === 'confirmed' ? `<button type="button" class="btn btn-primary" onclick="updateOrderStatus('${escapeHtml(o.id)}', 'completed')">Mark Completed</button>` : ''}
+                    ${o.status === 'pending' ? `<button type="button" class="btn btn-primary" onclick="updateOrderStatus('${escapeHtml(o.id)}', 'confirmed', this)">Confirm Order</button>` : ''}
+                    ${o.status === 'confirmed' ? `<button type="button" class="btn btn-primary" onclick="updateOrderStatus('${escapeHtml(o.id)}', 'completed', this)">Mark Completed</button>` : ''}
                     <button type="button" class="btn btn-purple-outline" onclick="openEditQuoteModal('${escapeHtml(o.id)}')">${editBtnLabel}</button>
-                    ${o.status !== 'cancelled' && o.status !== 'completed' ? `<button type="button" class="btn btn-secondary" onclick="updateOrderStatus('${escapeHtml(o.id)}', 'cancelled')">Cancel &amp; Free Slot</button>` : ''}
+                    ${o.status !== 'cancelled' && o.status !== 'completed' ? `<button type="button" class="btn btn-secondary" onclick="updateOrderStatus('${escapeHtml(o.id)}', 'cancelled', this)">Cancel &amp; Free Slot</button>` : ''}
                 </div>
             </article>
         `;
@@ -664,7 +681,11 @@ function renderOrdersList() {
 // =========================================
 // ORDER MUTATIONS & EDIT QUOTE MODAL
 // =========================================
-window.updateOrderStatus = async function (orderId, newStatus) {
+window.updateOrderStatus = async function (orderId, newStatus, button) {
+    if (pendingStatusUpdates.has(orderId)) return;
+    pendingStatusUpdates.add(orderId);
+    if (button) button.disabled = true;
+
     try {
         await DbService.updateOrderStatus(orderId, newStatus);
         if (DEMO_MODE) {
@@ -675,6 +696,9 @@ window.updateOrderStatus = async function (orderId, newStatus) {
         showAdminToast(`Order marked as ${newStatus}.`, 'success');
     } catch (_) {
         showAdminToast('Failed to update order status.', 'error');
+    } finally {
+        pendingStatusUpdates.delete(orderId);
+        if (button) button.disabled = false;
     }
 };
 
@@ -748,6 +772,13 @@ function initEditQuoteForm() {
             ? (document.getElementById('edit-order-material')?.value.trim() || '')
             : null;
 
+        const btn = form.querySelector('button[type="submit"]');
+        if (btn?.disabled) return;
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = 'Saving...';
+        }
+
         try {
             await DbService.updateOrderDetails(orderId, qty, totalStr, matBreakdown, newDate);
             if (DEMO_MODE) {
@@ -759,6 +790,11 @@ function initEditQuoteForm() {
             showAdminToast('Verified quote & fleet slots updated!', 'success');
         } catch (_) {
             showAdminToast('Could not update quote.', 'error');
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = 'Save Updated Quote';
+            }
         }
     });
 }
@@ -784,6 +820,13 @@ function initBlockForm() {
             return;
         }
 
+        const btn = form.querySelector('button[type="submit"]');
+        if (btn?.disabled) return;
+        if (btn) {
+            btn.disabled = true;
+            btn.textContent = 'Blocking...';
+        }
+
         try {
             await DbService.addBlockedDate({ resource, units, date, notes });
             form.reset();
@@ -796,6 +839,11 @@ function initBlockForm() {
             showAdminToast('Date blocked on fleet calendar.', 'success');
         } catch (_) {
             showAdminToast('Could not block date.', 'error');
+        } finally {
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = 'Block Date';
+            }
         }
     });
 }
