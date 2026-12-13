@@ -1803,14 +1803,34 @@ function setPinnedLocation(lat, lng, labelText, zoomLevel, options = {}) {
 function matchBarangayFromText(text) {
     if (!text) return false;
     const lower = text.toLowerCase();
-    const match = getAllBarangays().find(b => {
-        if (b.customQuote) return false;
-        const cleanName = b.name.replace(/\s*\([^)]*\)\s*/g, '').replace(/\s*district\s*/gi, '').trim().toLowerCase();
-        return cleanName && lower.includes(cleanName);
+
+    // Match longest/most specific token first (e.g., "bunawan" before general words)
+    let bestMatch = null;
+    let bestLen = 0;
+
+    getAllBarangays().forEach(b => {
+        if (b.customQuote) return;
+        // Split combined names like "Bunawan / Lasang (North)" into ["bunawan", "lasang"]
+        const withoutParens = b.name.replace(/\s*\([^)]*\)\s*/g, ' ');
+        const tokens = withoutParens
+            .split(/[\/,&-]+/)
+            .map(part => part.replace(/\b(district|area|proper|poblacion)\b/gi, '').trim().toLowerCase())
+            .filter(part => part.length >= 4);
+
+        tokens.forEach(token => {
+            // Use word-boundary match so partial words don't misfire
+            const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const regex = new RegExp(`\\b${escaped}\\b`, 'i');
+            if (regex.test(lower) && token.length > bestLen) {
+                bestLen = token.length;
+                bestMatch = b;
+            }
+        });
     });
-    if (match) {
+
+    if (bestMatch) {
         document.querySelectorAll('.brgy-select').forEach(sel => {
-            sel.value = match.name;
+            sel.value = bestMatch.name;
         });
         recalculateAll();
         return true;
@@ -1832,7 +1852,7 @@ function matchNearestBarangay(lat, lng, forceUpdate = false) {
         }
     });
 
-    if (best && bestDist < 0.08) {
+    if (best && bestDist < 0.25) {
         document.querySelectorAll('.brgy-select').forEach(sel => {
             if (forceUpdate || !sel.value) sel.value = best.name;
         });
