@@ -65,7 +65,7 @@ export const SHIFT_LABELS = {
     AM: 'Morning: 8 AM – 12 PM',
     PM: 'Afternoon: 1 PM – 5 PM'
 };
-export const FAR_ZONE_FEE = 500;
+export const FAR_ZONE_FEE = 1000;
 const SHIFT_CUTOFF_MINUTES = { AM: 11 * 60 + 30, PM: 15 * 60 };
 
 function toCount(value) {
@@ -91,7 +91,7 @@ export function isShiftClosed(dateStr, shift, now = new Date()) {
 
 export function isFarBarangay(brgy) {
     if (!brgy) return false;
-    if (brgy.customQuote || /custom quote|outer/i.test(brgy.name || '')) return true;
+    if (brgy.customQuote || /custom quote|outer davao/i.test(brgy.name || '')) return true;
     return [brgy.fee, brgy.deliveryFee, brgy.haulingSurcharge, brgy.mobilizationFee]
         .some(v => toCount(v) >= FAR_ZONE_FEE);
 }
@@ -329,7 +329,7 @@ export const DbService = {
             }
             return;
         }
-const cleanTicketId = String(ticketId || '').trim();
+        const cleanTicketId = String(ticketId || '').trim();
         if (!cleanTicketId) {
             throw new Error('Missing ticket ID.');
         }
@@ -425,7 +425,7 @@ const cleanTicketId = String(ticketId || '').trim();
         });
         return docRef.id;
     },
-async reserveAndSaveOrder(orderData, slotRequests, fleetLimits) {
+    async reserveAndSaveOrder(orderData, slotRequests, fleetLimits) {
         if (DEMO_MODE) {
             const avail = JSON.parse(localStorage.getItem('gbc_availability') || '{}');
             Object.assign(avail, planReservation(avail, orderData, slotRequests, fleetLimits));
@@ -450,31 +450,31 @@ async reserveAndSaveOrder(orderData, slotRequests, fleetLimits) {
 
         return newBookingRef.id;
     },
-async updateOrderDetails(id, newQty, newTotal, newMaterial = null, newDate = null) {
+    async updateOrderDetails(id, newQty, newTotal, newMaterial = null, newDate = null) {
         const match = String(newTotal ?? '').match(/-?\d[\d,]*(?:\.\d+)?/);
         const parsedAmount = match ? parseFloat(match[0].replace(/,/g, '')) : 0;
         const totalAmount = Number.isFinite(parsedAmount) ? parsedAmount : 0;
 
         if (DEMO_MODE) {
-    const orders = JSON.parse(localStorage.getItem('gbc_orders') || '[]');
-    const avail = JSON.parse(localStorage.getItem('gbc_availability') || '{}');
-    const demoSettings = JSON.parse(localStorage.getItem('gbc_settings') || '{}');
-    const maxTrucks = Number(demoSettings?.fleet?.trucks) || 4;
-    const idx = orders.findIndex(o => o.id === id);
-    if (idx > -1 && orders[idx].details) {
-      const oldSlots = getOrderSlotRequests(orders[idx]);
-      if (orders[idx].type === 'rental') {
-        orders[idx].details.days = newQty;
-      } else {
-            const before = { ...orders[idx], details: { ...orders[idx].details } };
-            const target = { details: { ...before.details, date: newDate || before.details.date } };
-            Object.assign(orders[idx], replanEditedOrder(avail, before, target, newQty, maxTrucks));
-            orders[idx].details.qty = newQty;
-        }
-        orders[idx].details.total = newTotal;
-        orders[idx].totalAmount = totalAmount;
-        if (newMaterial !== null) orders[idx].details.material = newMaterial;
-        if (newDate) orders[idx].details.date = newDate;
+            const orders = JSON.parse(localStorage.getItem('gbc_orders') || '[]');
+            const avail = JSON.parse(localStorage.getItem('gbc_availability') || '{}');
+            const demoSettings = JSON.parse(localStorage.getItem('gbc_settings') || '{}');
+            const maxTrucks = Number(demoSettings?.fleet?.trucks) || 4;
+            const idx = orders.findIndex(o => o.id === id);
+            if (idx > -1 && orders[idx].details) {
+                const oldSlots = getOrderSlotRequests(orders[idx]);
+                if (orders[idx].type === 'rental') {
+                    orders[idx].details.days = newQty;
+                } else {
+                    const before = { ...orders[idx], details: { ...orders[idx].details } };
+                    const target = { details: { ...before.details, date: newDate || before.details.date } };
+                    Object.assign(orders[idx], replanEditedOrder(avail, before, target, newQty, maxTrucks));
+                    orders[idx].details.qty = newQty;
+                }
+                orders[idx].details.total = newTotal;
+                orders[idx].totalAmount = totalAmount;
+                if (newMaterial !== null) orders[idx].details.material = newMaterial;
+                if (newDate) orders[idx].details.date = newDate;
                 const newSlots = getOrderSlotRequests(orders[idx]);
                 Object.assign(avail, buildUpdatedAvailabilityDates(avail, oldSlots, newSlots));
             }
@@ -533,8 +533,8 @@ async updateOrderDetails(id, newQty, newTotal, newMaterial = null, newDate = nul
                 tx.set(availRef, dateUpdates, { merge: true });
             }
         });
-        },
-subscribeOrders(callback, onError, maxResults = 100) {
+    },
+    subscribeOrders(callback, onError, maxResults = 100) {
         if (DEMO_MODE) {
             callback(JSON.parse(localStorage.getItem('gbc_orders') || '[]'));
             return () => {};
@@ -628,7 +628,7 @@ subscribeOrders(callback, onError, maxResults = 100) {
             }
         });
     },
-async assignOrderDriver(id, driverInfo) {
+    async assignOrderDriver(id, driverInfo) {
         if (DEMO_MODE) {
             const orders = JSON.parse(localStorage.getItem('gbc_orders') || '[]');
             const idx = orders.findIndex(o => o.id === id);

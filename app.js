@@ -78,6 +78,13 @@ function formatReadableDate(isoDate) {
     });
 }
 
+function formatFriendlyDayLabel(isoDate) {
+    const today = getTodayISO();
+    if (isoDate === today) return 'Today';
+    if (isoDate === addDaysISO(today, 1)) return 'Tomorrow';
+    return formatReadableDate(isoDate);
+}
+
 function showToast(message, type = 'default') {
     const toast = document.getElementById('app-toast');
     if (!toast) return;
@@ -363,6 +370,64 @@ function getShiftContext(prefix) {
     };
 }
 
+// Finds the earliest open date and shift within the next 30 days so customers never hit a dead end.
+function findNextAvailableSlot(ctx, preferredShift = 'AM') {
+    const today = getTodayISO();
+    const startDate = ctx.date && ctx.date > today ? ctx.date : today;
+    const shiftOrder = ctx.far
+        ? ['AM']
+        : preferredShift === 'PM'
+            ? ['PM', 'AM']
+            : ['AM', 'PM'];
+
+    for (let offset = 0; offset <= 30; offset++) {
+        const candidateDate = addDaysISO(startDate, offset);
+        const day = state.availability[candidateDate] || {};
+
+        for (const candidateShift of shiftOrder) {
+            if (candidateDate === ctx.date && candidateShift === preferredShift) continue;
+            const plan = planTruckAllocation({
+                day,
+                date: candidateDate,
+                count: ctx.count,
+                shift: candidateShift,
+                far: ctx.far,
+                maxTrucks: ctx.maxTrucks
+            });
+            if (plan.ok) {
+                return {
+                    date: candidateDate,
+                    shift: candidateShift,
+                    plan
+                };
+            }
+        }
+    }
+    return null;
+}
+
+function findNextAvailableRentalDate(startDate, days, options = {}) {
+    const today = getTodayISO();
+    const base = startDate && startDate > today ? startDate : today;
+    for (let offset = 1; offset <= 30; offset++) {
+        const candidateDate = addDaysISO(base, offset);
+        const slots = buildSlotRequestsForService('rental', candidateDate, days, options);
+        if (!findSlotConflict(slots)) {
+            return candidateDate;
+        }
+    }
+    return '';
+}
+
+function formatNextSlotButtonLabel(nextSlot, isFar) {
+    if (!nextSlot) return '';
+    const dayLabel = formatFriendlyDayLabel(nextSlot.date);
+    if (isFar) return `Switch to ${dayLabel} • Morning (Full Day)`;
+    if (nextSlot.plan?.shift === 'AM+PM') return `Switch to ${dayLabel} • Morning + Afternoon`;
+    const shiftShort = nextSlot.shift === 'PM' ? 'Afternoon' : 'Morning';
+    return `Switch to ${dayLabel} • ${shiftShort}`;
+}
+
 // Text for the small slot counter and whether that shift can be picked at all.
 function describeShift(shift, ctx) {
     if (ctx.far && shift === 'PM') return { open: false, text: 'Not for far areas' };
@@ -377,41 +442,55 @@ function describeShift(shift, ctx) {
 
 function getShiftNote(shift, ctx) {
     const farNote = 'Far area: Morning dispatch only, and your truck is reserved for the whole day.';
-    if (!ctx.date) return { text: ctx.far ? farNote : '', isWarning: false };
+    if (!ctx.date) return { text: ctx.far ? farNote : '', isWarning: false, nextSlot: null };
 
     const today = getTodayISO();
-    const warn = text => ({ text, isWarning: true });
+    const warn = (text, preferred = shift || 'AM') => ({
+        text,
+        isWarning: true,
+        nextSlot: findNextAvailableSlot(ctx, preferred)
+    });
     const blockNote = ctx.day.notes?.truck ? ` (${ctx.day.notes.truck})` : '';
 
-    if (ctx.date < today) return warn('That date has passed. Please pick today or a later date.');
+    if (ctx.date < today) {
+        return warn('That date has passed.', 'AM');
+    }
 
     if (!shift) {
         if (ctx.date === today && isShiftClosed(today, 'PM')) {
-            return warn('Same-day dispatch closed at 3:00 PM. Please pick tomorrow or a later date.');
+            return warn('Same-day dispatch closed at 3:00 PM.', 'AM');
         }
         if (ctx.date === today && ctx.far && isShiftClosed(today, 'AM')) {
-            return warn('Same-day dispatch to far areas closed at 11:30 AM. Please pick tomorrow or a later date.');
+            return warn('Same-day dispatch to far areas closed at 11:30 AM.', 'AM');
         }
-        return warn(`No trucks available on ${formatReadableDate(ctx.date)}${blockNote}. Please pick another date.`);
+        return warn(`No trucks available on ${formatReadableDate(ctx.date)}${blockNote}.`, 'AM');
     }
 
     const plan = planTruckAllocation({ ...ctx, shift });
     if (!plan.ok) {
         const left = ctx.far ? Math.min(ctx.free.am, ctx.free.pm) : ctx.free[shift.toLowerCase()];
         const when = ctx.far ? 'for a full-day far trip' : shift === 'AM' ? 'in the Morning' : 'in the Afternoon';
-        const hint = !ctx.far && shift === 'PM' && planTruckAllocation({ ...ctx, shift: 'AM' }).ok
-            ? 'Try the Morning shift, reduce loads, or pick another date.'
-            : 'Reduce loads or pick another date.';
-        return warn(`Not enough trucks: you need ${ctx.count} but only ${left} ${left === 1 ? 'is' : 'are'} free ${when}. ${hint}`);
+        return warn(
+            `Not enough trucks: you need ${ctx.count} but only ${left} ${left === 1 ? 'is' : 'are'} free ${when}.`,
+            shift
+        );
     }
     if (plan.am && plan.pm && !ctx.far) {
-        return warn(`Split schedule: ${plan.am} ${plan.am === 1 ? 'load' : 'loads'} in the Morning and ${plan.pm} in the Afternoon.`);
+        return {
+            text: `Split schedule: ${plan.am} ${plan.am === 1 ? 'load' : 'loads'} in the Morning and ${plan.pm} in the Afternoon.`,
+            isWarning: true,
+            nextSlot: null
+        };
     }
-    if (ctx.far) return { text: farNote, isWarning: false };
+    if (ctx.far) return { text: farNote, isWarning: false, nextSlot: null };
     if (ctx.date === today && shift === 'PM' && isShiftClosed(today, 'AM')) {
-        return { text: 'Morning dispatch closed at 11:30 AM. Afternoon is still open today.', isWarning: false };
+        return {
+            text: 'Morning dispatch closed at 11:30 AM. Afternoon is still open today.',
+            isWarning: false,
+            nextSlot: null
+        };
     }
-    return { text: '', isWarning: false };
+    return { text: '', isWarning: false, nextSlot: null };
 }
 
 function renderShiftPickers() {
@@ -440,13 +519,77 @@ function renderShiftPickers() {
         const noteEl = document.getElementById(`${prefix}-shift-note`);
         if (noteEl) {
             const note = getShiftNote(selected, ctx);
-            noteEl.textContent = note.text;
             noteEl.classList.toggle('is-warning', note.isWarning);
+
+            if (!note.text) {
+                noteEl.innerHTML = '';
+            } else if (note.nextSlot) {
+                const btnText = formatNextSlotButtonLabel(note.nextSlot, ctx.far);
+                noteEl.innerHTML = `
+                    <span>${escapeHtml(note.text)}</span>
+                    <button type="button" class="btn-next-slot" data-date="${escapeHtml(note.nextSlot.date)}" data-shift="${escapeHtml(note.nextSlot.shift)}">${escapeHtml(btnText)}</button>
+                `;
+                const switchBtn = noteEl.querySelector('.btn-next-slot');
+                if (switchBtn) {
+                    switchBtn.addEventListener('click', () => {
+                        const nextDate = switchBtn.dataset.date;
+                        const nextShift = switchBtn.dataset.shift;
+                        const dateInput = document.getElementById(`${prefix}-date`);
+                        if (dateInput && nextDate) {
+                            dateInput.value = nextDate;
+                            ['supply-date', 'hauling-date', 'rental-date'].forEach(otherId => {
+                                const otherInput = document.getElementById(otherId);
+                                if (otherInput && otherInput !== dateInput && !otherInput.value) {
+                                    otherInput.value = nextDate;
+                                }
+                            });
+                        }
+                        if (nextShift) {
+                            state.shiftChoice[prefix] = nextShift;
+                        }
+                        renderShiftPickers();
+                        updateMobileBar();
+                        const shiftName = nextShift === 'PM' ? 'Afternoon' : 'Morning';
+                        showToast(`Switched to ${formatFriendlyDayLabel(nextDate)} (${shiftName})!`, 'success');
+                    });
+                }
+            } else {
+                noteEl.textContent = note.text;
+            }
         }
     });
 }
 
 function initShiftPickers() {
+    if (!document.getElementById('next-slot-styles')) {
+        const styleEl = document.createElement('style');
+        styleEl.id = 'next-slot-styles';
+        styleEl.textContent = `
+            .btn-next-slot {
+                display: inline-flex;
+                align-items: center;
+                gap: 0.3rem;
+                margin-top: 0.42rem;
+                margin-left: 0.25rem;
+                padding: 0.36rem 0.72rem;
+                min-height: 34px;
+                border-radius: 8px;
+                border: 1px solid #F59E0B;
+                background: #16285C;
+                color: #FFFFFF;
+                font-size: 0.76rem;
+                font-weight: 700;
+                cursor: pointer;
+                transition: background 0.15s ease, transform 0.15s ease;
+            }
+            .btn-next-slot:hover {
+                background: #274496;
+                transform: translateY(-1px);
+            }
+        `;
+        document.head.appendChild(styleEl);
+    }
+
     ['supply', 'hauling'].forEach(prefix => {
         document.querySelectorAll(`input[name="${prefix}-shift"]`).forEach(radio => {
             radio.addEventListener('change', () => {
@@ -584,13 +727,28 @@ function checkDateAvailabilityWarning() {
     const reason = conflict.note ? ` (${conflict.note})` : '';
     if (conflict.resource === 'truck' && serviceType !== 'rental') {
         const prefix = serviceType;
-        showToast(getShiftNote(getSelectedShift(prefix), getShiftContext(prefix)).text, 'error');
+        const note = getShiftNote(getSelectedShift(prefix), getShiftContext(prefix));
+        // Inline shift note already displays the 1-tap switch button; keep browsing feedback gentle.
+        if (note.nextSlot) {
+            const dayLabel = formatFriendlyDayLabel(note.nextSlot.date);
+            const shiftLabel = note.nextSlot.shift === 'PM' ? 'Afternoon' : 'Morning';
+            showToast(`${note.text} Next open: ${dayLabel} (${shiftLabel}).`, 'default');
+        } else if (note.text) {
+            showToast(note.text, 'error');
+        }
         return;
     }
+
     const unitLabel = conflict.resource === 'backhoe' ? 'Komatsu PC30 Backhoe' : 'Dump Truck';
+    const nextRentalDate = serviceType === 'rental'
+        ? findNextAvailableRentalDate(dateStr, qtyOrDays, options)
+        : '';
+    const nextHint = nextRentalDate
+        ? ` Next open: ${formatFriendlyDayLabel(nextRentalDate)}.`
+        : ' Please pick another date.';
     showToast(
-        `${unitLabel} unavailable on ${formatReadableDate(conflict.date)}${reason}. Please pick another date.`,
-        'error'
+        `${unitLabel} unavailable on ${formatReadableDate(conflict.date)}${reason}.${nextHint}`,
+        nextRentalDate ? 'default' : 'error'
     );
 }
 
@@ -1490,7 +1648,11 @@ window.prepareCheckout = function (serviceType) {
             far: shiftCtx.far
         });
         if (!shift || findSlotConflict(slotRequests)) {
-            showToast(getShiftNote(shift, shiftCtx).text, 'error');
+            const note = getShiftNote(shift, shiftCtx);
+            const nextHint = note.nextSlot
+                ? ` Tap "Switch to ${formatFriendlyDayLabel(note.nextSlot.date)}" below the shift selector.`
+                : ' Please pick another date.';
+            showToast(`${note.text}${nextHint}`, 'error');
             return;
         }
         const plan = planTruckAllocation({ ...shiftCtx, shift });
@@ -1552,7 +1714,11 @@ window.prepareCheckout = function (serviceType) {
         });
         const conflict = findSlotConflict(slotRequests);
         if (!shift || conflict?.resource === 'truck') {
-            showToast(getShiftNote(shift, shiftCtx).text, 'error');
+            const note = getShiftNote(shift, shiftCtx);
+            const nextHint = note.nextSlot
+                ? ` Tap "Switch to ${formatFriendlyDayLabel(note.nextSlot.date)}" below the shift selector.`
+                : ' Please pick another date.';
+            showToast(`${note.text}${nextHint}`, 'error');
             return;
         }
         const plan = planTruckAllocation({ ...shiftCtx, shift });
@@ -1628,7 +1794,14 @@ window.prepareCheckout = function (serviceType) {
         const conflict = findSlotConflict(slotRequests);
         if (conflict) {
             const label = conflict.resource === 'backhoe' ? 'Komatsu PC30 Backhoe' : 'Dump Truck';
-            showToast(`Sorry, our ${label} is unavailable on ${formatReadableDate(conflict.date)}. Please pick another date.`, 'error');
+            const nextRentalDate = findNextAvailableRentalDate(date, rent.days, {
+                addHauling: rent.addHauling,
+                haulLoads: rent.haulLoads
+            });
+            const nextHint = nextRentalDate
+                ? ` Next open: ${formatFriendlyDayLabel(nextRentalDate)}.`
+                : ' Please pick another date.';
+            showToast(`Sorry, our ${label} is unavailable on ${formatReadableDate(conflict.date)}.${nextHint}`, 'error');
             return;
         }
 
@@ -1803,6 +1976,7 @@ function initCheckoutForm() {
                 const [, resource, conflictDate] = msg.split(':');
                 const unitLabel = resource === 'backhoe' ? 'Komatsu PC30 Backhoe' : 'Dump Truck';
                 window.closeModal('checkout-modal');
+                renderShiftPickers();
                 showToast(
                     `Sorry, our ${unitLabel} just filled up for ${formatReadableDate(conflictDate)}. Please check the shift or pick another date.`,
                     'error'
