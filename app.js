@@ -1873,6 +1873,8 @@ function setPinnedLocation(lat, lng, labelText, zoomLevel, options = {}) {
         labelEl.textContent = `Pinned: ${fixedLat}, ${fixedLng} (${statusText})`;
     }
 
+    syncCheckoutAddressFromPin();
+
     // Calculate road distance from Waan HQ and select matching distance tier
     updateDistanceTierFromPin(fixedLat, fixedLng);
 
@@ -1884,6 +1886,7 @@ function setPinnedLocation(lat, lng, labelText, zoomLevel, options = {}) {
             if (seq !== reverseGeocodeSeq) return; // Ignore stale responses
 
             state.pinnedLabel = fullAddress;
+            syncCheckoutAddressFromPin();
             if (searchInput) searchInput.value = shortName;
             if (labelEl) {
                 const kmPart = typeof state.pinnedDistanceKm === 'number'
@@ -1895,10 +1898,33 @@ function setPinnedLocation(lat, lng, labelText, zoomLevel, options = {}) {
     }
 }
 
+function getPinnedAddressText() {
+    if (!state.pinnedCoords) return '';
+    const coordsTag = `(${state.pinnedCoords.lat.toFixed(5)}, ${state.pinnedCoords.lng.toFixed(5)})`;
+    const label = (state.pinnedLabel || '').trim();
+    if (!label || label === 'Pinned on map' || label === 'Current GPS location') {
+        return `Pinned Location ${coordsTag}`;
+    }
+    return `${label} ${coordsTag}`;
+}
+
+function syncCheckoutAddressFromPin() {
+    const addrEl = document.getElementById('cust-address');
+    if (addrEl) {
+        addrEl.value = getPinnedAddressText();
+    }
+}
+
 // =========================================
 // CHECKOUT PREPARATION & SUBMISSION
 // =========================================
 window.prepareCheckout = function (serviceType) {
+    if (!state.pinnedCoords) {
+        showToast('Please pin your exact site location on the map first.', 'error');
+        document.getElementById('map-picker-wrapper')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return;
+    }
+
     const maxTrucks = Math.max(1, Number(state.fleet.trucks || 4));
 
     if (serviceType === 'supply') {
@@ -2168,6 +2194,8 @@ window.prepareCheckout = function (serviceType) {
     if (shiftLabel) shiftLabel.textContent = isMultiDay ? 'Dispatch Schedule' : 'Preferred Shift';
     if (shiftPreview) shiftPreview.innerHTML = shiftHtml;
 
+    syncCheckoutAddressFromPin();
+
     const modal = document.getElementById('checkout-modal');
     if (modal) modal.style.display = 'flex';
 };
@@ -2180,9 +2208,15 @@ function initCheckoutForm() {
         e.preventDefault();
         if (!state.pendingCheckout) return;
 
+        if (!state.pinnedCoords) {
+            showToast('Please pin your exact site location on the map first.', 'error');
+            window.closeModal('checkout-modal');
+            return;
+        }
+
         const name = document.getElementById('cust-name')?.value.trim() || '';
         const phone = document.getElementById('cust-phone')?.value.trim() || '';
-        const address = document.getElementById('cust-address')?.value.trim() || '';
+        const address = getPinnedAddressText();
         const notes = document.getElementById('cust-notes')?.value.trim() || '';
         const paymentMethod = document.querySelector('input[name="payment-method"]:checked')?.value || 'GCash';
 
@@ -2569,6 +2603,25 @@ function buildShareMessage(t) {
     return lines.join('\n');
 }
 
+function wrapCanvasText(ctx, text, maxWidth) {
+    const words = String(text ?? '').split(/\s+/).filter(Boolean);
+    if (words.length === 0) return ['—'];
+    const lines = [];
+    let current = words[0];
+
+    for (let i = 1; i < words.length; i++) {
+        const test = `${current} ${words[i]}`;
+        if (ctx.measureText(test).width <= maxWidth) {
+            current = test;
+        } else {
+            lines.push(current);
+            current = words[i];
+        }
+    }
+    lines.push(current);
+    return lines;
+}
+
 function downloadQuotePng(t) {
     const c = t.customer || {};
     const d = t.details || {};
@@ -2576,13 +2629,45 @@ function downloadQuotePng(t) {
 
     const canvas = document.createElement('canvas');
     const width = 760;
+    const padX = 40;
+    const valX = 175;
+    const valMaxWidth = width - padX - valX;
+    const lineHeight = 22;
+
     const shiftText = formatShiftText(t);
-    const height = 560 + items.length * 36 + (shiftText ? 32 : 0);
-    canvas.width = width;
-    canvas.height = height;
+    const metaRows = [
+        ['Customer:', `${c.name || '—'} (${c.phone || '—'})`],
+        ...(shiftText ? [['Schedule:', shiftText]] : []),
+        ['Distance Zone:', d.barangay || '—'],
+        ['Site Address:', c.address || '—'],
+        ...(d.pinnedCoords ? [['GPS Pin:', `${Number(d.pinnedCoords.lat).toFixed(5)}, ${Number(d.pinnedCoords.lng).toFixed(5)}`]] : []),
+        ['Payment:', `${d.paymentMethod === 'COD' ? 'Cash on Delivery (COD)' : 'GCash / Bank Transfer'}${t.paymentRef ? ' • Ref: ' + t.paymentRef : ''}`],
+        ...(c.notes ? [['Site Notes:', c.notes]] : [])
+    ];
+
+    // Pre-measure wrapped lines so height scales cleanly without truncation
+    const measureCtx = canvas.getContext('2d');
+    if (!measureCtx) return;
+    measureCtx.font = '700 15px Inter, sans-serif';
+    const measuredMeta = metaRows.map(([label, val]) => ({
+        label,
+        lines: wrapCanvasText(measureCtx, val, valMaxWidth)
+    }));
+
+    const metaBlockHeight = measuredMeta.reduce(
+        (sum, row) => sum + row.lines.length * lineHeight + 12,
+        0
+    );
+    const itemsBlockHeight = Math.max(1, items.length) * 34;
+    const height = 242 + metaBlockHeight + 44 + itemsBlockHeight + 132;
+
+    const dpr = Math.min(window.devicePixelRatio || 2, 2);
+    canvas.width = width * dpr;
+    canvas.height = height * dpr;
 
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
+    ctx.scale(dpr, dpr);
 
     // Background
     ctx.fillStyle = '#FFFFFF';
@@ -2593,83 +2678,78 @@ function downloadQuotePng(t) {
     ctx.fillRect(0, 0, width, 128);
 
     ctx.fillStyle = '#F59E0B';
-    ctx.font = 'bold 14px Inter, sans-serif';
-    ctx.fillText('OFFICIAL DISPATCH ESTIMATE & TICKET', 40, 42);
+    ctx.font = 'bold 13px Inter, sans-serif';
+    ctx.fillText('OFFICIAL DISPATCH ESTIMATE & TICKET', padX, 42);
 
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = '800 30px Plus Jakarta Sans, Inter, sans-serif';
-    ctx.fillText('GBC DAVAO SUPPLY & HAULING', 40, 80);
+    ctx.font = '800 29px Plus Jakarta Sans, Inter, sans-serif';
+    ctx.fillText('GBC DAVAO SUPPLY & HAULING', padX, 80);
 
     ctx.fillStyle = '#CBD5E1';
     ctx.font = '500 14px Inter, sans-serif';
-    ctx.fillText('Purok 8, Waan, Davao City  •  0917 434 7647 / 0993 967 6948', 40, 106);
+    ctx.fillText('Purok 8, Waan, Davao City  •  0917 434 7647 / 0993 967 6948', padX, 106);
 
     // Ticket Pill
     ctx.fillStyle = '#FFFBEB';
-    ctx.fillRect(40, 150, width - 80, 52);
+    ctx.fillRect(padX, 150, width - padX * 2, 52);
     ctx.strokeStyle = '#FDE68A';
     ctx.lineWidth = 2;
-    ctx.strokeRect(40, 150, width - 80, 52);
+    ctx.strokeRect(padX, 150, width - padX * 2, 52);
 
     ctx.fillStyle = '#0E1116';
-    ctx.font = 'bold 18px Inter, sans-serif';
+    ctx.font = 'bold 17px Inter, sans-serif';
     ctx.fillText(`Ticket ID: ${t.ticketId}`, 58, 182);
 
     ctx.fillStyle = '#047857';
     ctx.textAlign = 'right';
-    ctx.fillText(`${t.serviceType.toUpperCase()} • ${formatOrderDateRange(t)}`, width - 58, 182);
+    ctx.fillText(`${String(t.serviceType || '').toUpperCase()} • ${formatOrderDateRange(t)}`, width - 58, 182);
     ctx.textAlign = 'left';
 
-    // Customer Info
+    // Customer & Site Info (Wrapped)
     let y = 242;
-    const metaRows = [
-    ['Customer:', `${c.name} (${c.phone})`],
-    ...(shiftText ? [['Shift:', shiftText]] : []),
-    ['Distance Zone:', d.barangay],
-    ['Site Address:', c.address],
-    ['Payment:', `${d.paymentMethod === 'COD' ? 'Cash on Delivery (COD)' : 'GCash / Bank Transfer'}${t.paymentRef ? ' • Ref: ' + t.paymentRef : ''}`]
-];
-
-    metaRows.forEach(([label, val]) => {
+    measuredMeta.forEach(({ label, lines }) => {
         ctx.fillStyle = '#64748B';
         ctx.font = '600 14px Inter, sans-serif';
-        ctx.fillText(label, 40, y);
+        ctx.fillText(label, padX, y);
 
         ctx.fillStyle = '#0E1116';
         ctx.font = '700 15px Inter, sans-serif';
-        ctx.fillText(String(val ?? '').slice(0, 58), 165, y);
-        y += 32;
+        lines.forEach((line, idx) => {
+            ctx.fillText(line, valX, y + idx * lineHeight);
+        });
+        y += lines.length * lineHeight + 12;
     });
 
     // Divider
-    y += 10;
+    y += 8;
     ctx.strokeStyle = '#CBD5E1';
+    ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(40, y);
-    ctx.lineTo(width - 40, y);
+    ctx.moveTo(padX, y);
+    ctx.lineTo(width - padX, y);
     ctx.stroke();
-    y += 34;
+    y += 32;
 
     // Line Items
     items.forEach(item => {
         ctx.fillStyle = '#334155';
         ctx.font = '500 15px Inter, sans-serif';
-        ctx.fillText(item.label, 40, y);
+        ctx.fillText(item.label, padX, y);
 
         ctx.fillStyle = '#0E1116';
         ctx.font = '700 15px Inter, sans-serif';
         ctx.textAlign = 'right';
-        ctx.fillText(typeof item.amount === 'number' ? formatPeso(item.amount) : String(item.amount), width - 40, y);
+        ctx.fillText(typeof item.amount === 'number' ? formatPeso(item.amount) : String(item.amount), width - padX, y);
         ctx.textAlign = 'left';
         y += 34;
     });
 
     // Total Bar
-    y += 10;
+    y += 8;
     ctx.fillStyle = '#ECFDF5';
-    ctx.fillRect(40, y, width - 80, 62);
+    ctx.fillRect(padX, y, width - padX * 2, 62);
     ctx.strokeStyle = '#A7F3D0';
-    ctx.strokeRect(40, y, width - 80, 62);
+    ctx.strokeRect(padX, y, width - padX * 2, 62);
 
     ctx.fillStyle = '#0E1116';
     ctx.font = '800 18px Inter, sans-serif';
@@ -2680,6 +2760,12 @@ function downloadQuotePng(t) {
     ctx.textAlign = 'right';
     ctx.fillText(d.total, width - 60, y + 39);
     ctx.textAlign = 'left';
+
+    // Footer Note
+    y += 86;
+    ctx.fillStyle = '#64748B';
+    ctx.font = '500 12px Inter, sans-serif';
+    ctx.fillText('Generated via GBC Davao Online Dispatch • Present this ticket ID when confirming schedule.', padX, y);
 
     const link = document.createElement('a');
     link.download = `${t.ticketId}-GBC-Quote.png`;

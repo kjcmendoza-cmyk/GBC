@@ -797,6 +797,27 @@ input:focus, select:focus, textarea:focus {
     box-shadow: 0 0 0 3px rgba(217, 119, 6, 0.15);
 }
 
+#cust-address[readonly] {
+    background: var(--surface-subtle);
+    color: var(--text-dark);
+    border-color: var(--border-strong);
+    cursor: not-allowed;
+    resize: none;
+    font-weight: 500;
+}
+
+#cust-address[readonly]:focus {
+    border-color: var(--border-strong);
+    box-shadow: none;
+}
+
+.field-hint {
+    display: block;
+    margin-top: 0.35rem;
+    font-size: 0.77rem;
+    color: var(--text-muted);
+}
+
 .form-card {
     background: var(--bg-page);
     border: 1px solid var(--border);
