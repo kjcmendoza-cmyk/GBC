@@ -2622,6 +2622,71 @@ function wrapCanvasText(ctx, text, maxWidth) {
     return lines;
 }
 
+function drawRoundedBox(ctx, x, y, w, h, r, fill, stroke) {
+    ctx.beginPath();
+    ctx.roundRect(x, y, w, h, r);
+    if (fill) {
+        ctx.fillStyle = fill;
+        ctx.fill();
+    }
+    if (stroke) {
+        ctx.strokeStyle = stroke;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+    }
+}
+
+function getScheduleVisualRows(t) {
+    if (!t || t.type === 'rental' || !t.shift) return [];
+    const tier = Number(t.tier) || (t.farZone ? 3 : 1);
+
+    if (Array.isArray(t.schedule) && t.schedule.length > 0) {
+        return t.schedule.map(slice => {
+            const dateLabel = formatCompactScheduleDate(slice.date);
+            const badges = [];
+            if (tier === 3) {
+                const loads = Number(slice.am || 0);
+                badges.push({
+                    text: `Full Day • ${loads} ${loads === 1 ? 'load' : 'loads'}`,
+                    bg: '#16285C',
+                    border: '#16285C',
+                    color: '#FFFFFF'
+                });
+            } else {
+                if (slice.am > 0) {
+                    badges.push({
+                        text: `Morning ×${slice.am}`,
+                        bg: '#FFFBEB',
+                        border: '#FDE68A',
+                        color: '#B45309'
+                    });
+                }
+                if (slice.pm > 0) {
+                    badges.push({
+                        text: `Afternoon ×${slice.pm}`,
+                        bg: '#EFF6FF',
+                        border: '#BFDBFE',
+                        color: '#1D4ED8'
+                    });
+                }
+            }
+            return { dateLabel, badges };
+        });
+    }
+
+    const fallback = formatShiftText(t);
+    if (!fallback) return [];
+    return [{
+        dateLabel: formatCompactScheduleDate(t.startDate || t.preferredDate || t.details?.date),
+        badges: [{
+            text: fallback,
+            bg: '#FFFBEB',
+            border: '#FDE68A',
+            color: '#B45309'
+        }]
+    }];
+}
+
 function downloadQuotePng(t) {
     const c = t.customer || {};
     const d = t.details || {};
@@ -2634,10 +2699,10 @@ function downloadQuotePng(t) {
     const valMaxWidth = width - padX - valX;
     const lineHeight = 22;
 
-    const shiftText = formatShiftText(t);
+    const scheduleRows = getScheduleVisualRows(t);
     const metaRows = [
         ['Customer:', `${c.name || '—'} (${c.phone || '—'})`],
-        ...(shiftText ? [['Schedule:', shiftText]] : []),
+        ...(scheduleRows.length > 0 ? [['Schedule:', '__SCHEDULE__']] : []),
         ['Distance Zone:', d.barangay || '—'],
         ['Site Address:', c.address || '—'],
         ...(d.pinnedCoords ? [['GPS Pin:', `${Number(d.pinnedCoords.lat).toFixed(5)}, ${Number(d.pinnedCoords.lng).toFixed(5)}`]] : []),
@@ -2645,19 +2710,29 @@ function downloadQuotePng(t) {
         ...(c.notes ? [['Site Notes:', c.notes]] : [])
     ];
 
-    // Pre-measure wrapped lines so height scales cleanly without truncation
+    // Pre-measure wrapped lines & schedule row heights so canvas scales cleanly
     const measureCtx = canvas.getContext('2d');
     if (!measureCtx) return;
     measureCtx.font = '700 15px Inter, sans-serif';
-    const measuredMeta = metaRows.map(([label, val]) => ({
-        label,
-        lines: wrapCanvasText(measureCtx, val, valMaxWidth)
-    }));
+    const measuredMeta = metaRows.map(([label, val]) => {
+        if (val === '__SCHEDULE__') {
+            return { label, isSchedule: true, rows: scheduleRows };
+        }
+        return {
+            label,
+            isSchedule: false,
+            lines: wrapCanvasText(measureCtx, val, valMaxWidth)
+        };
+    });
 
-    const metaBlockHeight = measuredMeta.reduce(
-        (sum, row) => sum + row.lines.length * lineHeight + 12,
-        0
-    );
+    const schedRowH = 36;
+    const schedRowGap = 6;
+    const metaBlockHeight = measuredMeta.reduce((sum, row) => {
+        if (row.isSchedule) {
+            return sum + row.rows.length * schedRowH + Math.max(0, row.rows.length - 1) * schedRowGap + 14;
+        }
+        return sum + row.lines.length * lineHeight + 12;
+    }, 0);
     const itemsBlockHeight = Math.max(1, items.length) * 34;
     const height = 242 + metaBlockHeight + 44 + itemsBlockHeight + 132;
 
@@ -2705,19 +2780,52 @@ function downloadQuotePng(t) {
     ctx.fillText(`${String(t.serviceType || '').toUpperCase()} • ${formatOrderDateRange(t)}`, width - 58, 182);
     ctx.textAlign = 'left';
 
-    // Customer & Site Info (Wrapped)
+    // Customer & Site Info
     let y = 242;
-    measuredMeta.forEach(({ label, lines }) => {
+    measuredMeta.forEach(item => {
         ctx.fillStyle = '#64748B';
         ctx.font = '600 14px Inter, sans-serif';
-        ctx.fillText(label, padX, y);
+        ctx.fillText(item.label, padX, y);
 
-        ctx.fillStyle = '#0E1116';
-        ctx.font = '700 15px Inter, sans-serif';
-        lines.forEach((line, idx) => {
-            ctx.fillText(line, valX, y + idx * lineHeight);
-        });
-        y += lines.length * lineHeight + 12;
+        if (item.isSchedule) {
+            let rowTop = y - 16;
+            item.rows.forEach(row => {
+                // Card row matching the booking/receipt schedule rows
+                drawRoundedBox(ctx, valX, rowTop, valMaxWidth, schedRowH, 8, '#F8FAFC', '#E2E8F0');
+
+                // Date label on the left (e.g., "Today · Dec 15")
+                ctx.fillStyle = '#0E1116';
+                ctx.font = '700 13.5px Inter, sans-serif';
+                ctx.fillText(row.dateLabel, valX + 12, rowTop + 23);
+
+                // Shift pills aligned on the right (Morning ×2, Afternoon ×2)
+                ctx.font = '700 12.5px Inter, sans-serif';
+                let rightCursor = valX + valMaxWidth - 10;
+                for (let i = row.badges.length - 1; i >= 0; i--) {
+                    const b = row.badges[i];
+                    const pillW = Math.ceil(ctx.measureText(b.text).width) + 20;
+                    const pillH = 24;
+                    const pillX = rightCursor - pillW;
+                    const pillY = rowTop + (schedRowH - pillH) / 2;
+
+                    drawRoundedBox(ctx, pillX, pillY, pillW, pillH, 6, b.bg, b.border);
+                    ctx.fillStyle = b.color;
+                    ctx.fillText(b.text, pillX + 10, pillY + 16);
+
+                    rightCursor = pillX - 6;
+                }
+
+                rowTop += schedRowH + schedRowGap;
+            });
+            y = rowTop - schedRowGap + 24;
+        } else {
+            ctx.fillStyle = '#0E1116';
+            ctx.font = '700 15px Inter, sans-serif';
+            item.lines.forEach((line, idx) => {
+                ctx.fillText(line, valX, y + idx * lineHeight);
+            });
+            y += item.lines.length * lineHeight + 12;
+        }
     });
 
     // Divider
