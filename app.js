@@ -761,6 +761,37 @@ function formatShiftText(order) {
     return SHIFT_LABELS[order.shift] || '';
 }
 
+function renderTicketScheduleHtml(order) {
+    if (!order || order.type === 'rental' || !order.shift) return '';
+    const tier = Number(order.tier) || (order.farZone ? 3 : 1);
+
+    if (Array.isArray(order.schedule) && order.schedule.length > 0) {
+        const rows = order.schedule.map(slice => {
+            const dateLabel = formatCompactScheduleDate(slice.date);
+            let badgesHtml = '';
+            if (tier === 3) {
+                const loads = Number(slice.am || 0);
+                badgesHtml = `<span class="ticket-shift-tag is-full">Full Day &bull; ${loads} ${loads === 1 ? 'load' : 'loads'}</span>`;
+            } else {
+                const tags = [];
+                if (slice.am > 0) tags.push(`<span class="ticket-shift-tag is-am">Morning &times;${slice.am}</span>`);
+                if (slice.pm > 0) tags.push(`<span class="ticket-shift-tag is-pm">Afternoon &times;${slice.pm}</span>`);
+                badgesHtml = tags.join('');
+            }
+            return `
+                <div class="ticket-schedule-row">
+                    <span class="ticket-schedule-date">${escapeHtml(dateLabel)}</span>
+                    <div class="ticket-schedule-tags">${badgesHtml}</div>
+                </div>
+            `;
+        }).join('');
+        return `<div class="ticket-schedule-list">${rows}</div>`;
+    }
+
+    const fallback = formatShiftText(order);
+    return fallback ? `<strong>${escapeHtml(fallback)}</strong>` : '';
+}
+
 function buildSlotRequestsForService(serviceType, dateStr, qtyOrDays, options = {}) {
     const maxTrucks = getMaxTrucks();
     const slots = [];
@@ -2128,11 +2159,14 @@ window.prepareCheckout = function (serviceType) {
     if (brgyPreview) brgyPreview.textContent = state.pendingCheckout.barangay;
     if (datePreview) datePreview.textContent = formatOrderDateRange(state.pendingCheckout);
 
-    const shiftText = formatShiftText(state.pendingCheckout);
+    const shiftHtml = renderTicketScheduleHtml(state.pendingCheckout);
     const shiftWrap = document.getElementById('checkout-schedule-shift-wrap');
+    const shiftLabel = document.getElementById('checkout-schedule-shift-label');
     const shiftPreview = document.getElementById('checkout-schedule-shift');
-    if (shiftWrap) shiftWrap.style.display = shiftText ? 'block' : 'none';
-    if (shiftPreview) shiftPreview.textContent = shiftText;
+    const isMultiDay = Array.isArray(state.pendingCheckout?.schedule) && state.pendingCheckout.schedule.length > 1;
+    if (shiftWrap) shiftWrap.style.display = shiftHtml ? 'block' : 'none';
+    if (shiftLabel) shiftLabel.textContent = isMultiDay ? 'Dispatch Schedule' : 'Preferred Shift';
+    if (shiftPreview) shiftPreview.innerHTML = shiftHtml;
 
     const modal = document.getElementById('checkout-modal');
     if (modal) modal.style.display = 'flex';
@@ -2316,11 +2350,12 @@ function renderReceiptModal(ticket) {
             </div>
         `).join('');
 
-        const shiftText = formatShiftText(ticket);
-        const shiftHtml = shiftText
+        const scheduleMarkup = renderTicketScheduleHtml(ticket);
+        const isMultiDay = Array.isArray(ticket.schedule) && ticket.schedule.length > 1;
+        const shiftHtml = scheduleMarkup
             ? `<div class="ticket-span-2">
-                    <small>Shift</small>
-                    <strong>${escapeHtml(shiftText)}</strong>
+                    <small>${isMultiDay ? 'Dispatch Schedule' : 'Shift'}</small>
+                    ${scheduleMarkup}
                 </div>`
             : '';
 

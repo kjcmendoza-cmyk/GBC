@@ -3203,6 +3203,66 @@ header a[href^="tel:"] svg {
 
 #checkout-schedule-shift-wrap {
     grid-column: 1 / -1;
+    padding-top: 0.45rem;
+    border-top: 1px dashed var(--border-strong);
+}
+
+.ticket-schedule-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    margin-top: 0.3rem;
+}
+
+.ticket-schedule-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    background: #FFFFFF;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 0.4rem 0.65rem;
+}
+
+.ticket-schedule-date {
+    font-size: 0.8rem;
+    font-weight: 700;
+    color: var(--text-dark);
+}
+
+.ticket-schedule-tags {
+    display: inline-flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.3rem;
+}
+
+.ticket-shift-tag {
+    display: inline-flex;
+    align-items: center;
+    font-size: 0.72rem;
+    font-weight: 700;
+    padding: 0.16rem 0.52rem;
+    border-radius: 6px;
+    line-height: 1.25;
+}
+
+.ticket-shift-tag.is-am {
+    background: var(--amber-soft);
+    color: var(--amber-dark);
+    border: 1px solid var(--amber-border);
+}
+
+.ticket-shift-tag.is-pm {
+    background: #EFF6FF;
+    color: #1D4ED8;
+    border: 1px solid #BFDBFE;
+}
+
+.ticket-shift-tag.is-full {
+    background: var(--obsidian-950);
+    color: #FFFFFF;
 }
 
 .order-type-pill.shift-pill {
