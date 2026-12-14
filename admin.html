@@ -8,7 +8,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@700;800&display=swap" rel="stylesheet">
     <link rel="icon" type="image/jpeg" href="./gbc-logo.jpg">
-    <link rel="stylesheet" href="styles.css?v=18">
+    <link rel="stylesheet" href="styles.css?v=19">
     <meta name="theme-color" content="#1E3577">
 </head>
 <body class="admin-body">
@@ -83,6 +83,10 @@
                     <button type="button" class="btn btn-toolbar-card is-purple" onclick="exportOrdersCsv()">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
                         <span>Export Sheet</span>
+                    </button>
+                    <button type="button" class="btn btn-toolbar-card" style="color:#DC2626; border-color:#FECACA; background:#FEF2F2;" onclick="document.getElementById('reset-history-modal').style.display='flex'">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+                        <span>Reset History</span>
                     </button>
                 </div>
             </div>
@@ -268,6 +272,19 @@
                 </div>
                 <button type="submit" class="btn btn-primary btn-block">Save Updated Quote</button>
             </form>
+        </div>
+    </div>
+
+    <!-- Reset History Confirmation Modal -->
+    <div id="reset-history-modal" class="modal">
+        <div class="modal-content">
+            <span class="close" onclick="closeModal('reset-history-modal')">&times;</span>
+            <h2 style="color:#B91C1C;">Reset Order History?</h2>
+            <p class="sub-text">This will permanently delete all orders, payment references, blocked dates, and reset truck/backhoe availability slots back to zero. Your saved rates and fleet settings will not be changed.</p>
+            <div class="modal-actions">
+                <button type="button" id="btn-confirm-reset-history" class="btn btn-danger btn-block">Yes, Clear All History</button>
+                <button type="button" class="btn btn-secondary btn-block" onclick="closeModal('reset-history-modal')">Cancel</button>
+            </div>
         </div>
     </div>
     <script type="module" src="admin.js"></script>

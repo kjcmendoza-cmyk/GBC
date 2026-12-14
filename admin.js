@@ -217,6 +217,7 @@ document.addEventListener('DOMContentLoaded', () => {
     initEditQuoteForm();
     initSettingsForm();
     initAlertToggle();
+    initResetHistory();
 });
 
 function initAuth() {
@@ -1440,3 +1441,37 @@ window.exportOrdersCsv = function () {
     URL.revokeObjectURL(url);
     showAdminToast(`Exported ${orders.length} orders to CSV.`, 'success');
 };
+
+// =========================================
+// RESET HISTORY
+// =========================================
+function initResetHistory() {
+    const confirmBtn = document.getElementById('btn-confirm-reset-history');
+    if (!confirmBtn) return;
+
+    confirmBtn.addEventListener('click', async () => {
+        if (confirmBtn.disabled) return;
+        confirmBtn.disabled = true;
+        confirmBtn.textContent = 'Clearing History...';
+
+        try {
+            await DbService.resetHistory();
+            adminState.orders = [];
+            adminState.ticketStatuses = {};
+            adminState.availability = {};
+            adminState.blockedDates = [];
+            adminState.knownOrderIds.clear();
+            adminState.unreadNewOrders = 0;
+
+            window.closeModal('reset-history-modal');
+            renderDashboard();
+            showAdminToast('All order history and test slots cleared!', 'success');
+        } catch (err) {
+            console.error('Failed to reset history:', err);
+            showAdminToast('Could not reset history. Check admin permissions.', 'error');
+        } finally {
+            confirmBtn.disabled = false;
+            confirmBtn.textContent = 'Yes, Clear All History';
+        }
+    });
+}

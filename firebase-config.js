@@ -1180,6 +1180,32 @@ export const DbService = {
                 tx.set(availRef, { [target.date]: updatedDay }, { merge: true });
             }
         });
+    },
+
+    async resetHistory() {
+        if (DEMO_MODE) {
+            localStorage.removeItem('gbc_orders');
+            localStorage.removeItem('gbc_availability');
+            localStorage.removeItem('gbc_blocked_dates');
+            return;
+        }
+
+        const [bookingsSnap, ticketsSnap, blocksSnap] = await Promise.all([
+            getDocs(collection(db, "bookings")),
+            getDocs(collection(db, "ticket_status")),
+            getDocs(collection(db, "blocked_dates"))
+        ]);
+
+        const deletions = [
+            ...bookingsSnap.docs.map(d => deleteDoc(d.ref)),
+            ...ticketsSnap.docs.map(d => deleteDoc(d.ref)),
+            ...blocksSnap.docs.map(d => deleteDoc(d.ref))
+        ];
+
+        await Promise.all([
+            ...deletions,
+            setDoc(doc(db, "settings", "availability"), {})
+        ]);
     }
 };
 
